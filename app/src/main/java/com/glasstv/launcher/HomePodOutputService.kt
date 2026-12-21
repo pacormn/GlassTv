@@ -6,6 +6,7 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
@@ -25,6 +26,7 @@ class HomePodOutputService : Service() {
             private set
         @Volatile private var instance: HomePodOutputService?=null
         fun volume(pct:Int){instance?.let{it.volume=pct;it.sender?.setVolume(pct.toDouble())}}
+        fun localAdjustment(){instance?.ignoreLocalUntil=SystemClock.elapsedRealtime()+1000}
         fun setRobust(on:Boolean){instance?.sender?.robustMode=on}
         fun setAlac(on:Boolean){instance?.sender?.alacOn=on}
     }
@@ -41,6 +43,32 @@ class HomePodOutputService : Service() {
     private var name=""
     private var lastSignal=0L
     private var volume=25
+    @Volatile private var ignoreLocalUntil=0L
+    private var lastBoxIndex:Int?=null
+    private var lastBoxMuted:Boolean?=null
+    private val watchBoxVolume=object:Runnable{
+        override fun run(){
+            if(!active||cleaning)return
+            try{
+                val audio=getSystemService(AudioManager::class.java)
+                if(!audio.isVolumeFixed){
+                    val stream=AudioManager.STREAM_MUSIC
+                    val index=audio.getStreamVolume(stream)
+                    val muted=audio.isStreamMute(stream)
+                    val max=audio.getStreamMaxVolume(stream)
+                    val changed=lastBoxIndex!=null&&(index!=lastBoxIndex||muted!=lastBoxMuted)
+                    lastBoxIndex=index;lastBoxMuted=muted
+                    val prefs=getSharedPreferences("homepod_output",MODE_PRIVATE)
+                    if(changed&&max>0&&SystemClock.elapsedRealtime()>ignoreLocalUntil&&prefs.getBoolean("link_box_volume",true)){
+                        volume=if(muted)0 else (100.0*index/max).toInt().coerceIn(0,100)
+                        prefs.edit().putInt("volume",volume).apply()
+                        sender?.setVolume(volume.toDouble())
+                    }
+                }
+            }catch(e:RuntimeException){android.util.Log.w("GlassTVHomePod","Box volume unavailable",e)}
+            main.postDelayed(this,300)
+        }
+    }
     private val revoked=object:MediaProjection.Callback(){override fun onStop(){finishSession("Autorisation Android révoquée")}}
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){super.onCreate();instance=this}
@@ -109,6 +137,8 @@ class HomePodOutputService : Service() {
             capture=cap;cap.onRate={s.onCaptureRate(it)}
             if(!cap.start())throw IllegalStateException("Impossible de capturer le son système")
             acquireLocks()
+            lastBoxIndex=null;lastBoxMuted=null
+            main.removeCallbacks(watchBoxVolume);main.post(watchBoxVolume)
             s.start()
         }catch(e:Exception){android.util.Log.e("GlassTVHomePod","Start failed",e);finishSession("Échec du démarrage · "+(e.message?:e.javaClass.simpleName))}
     }
@@ -135,6 +165,7 @@ class HomePodOutputService : Service() {
     private fun finishSession(message:String){
         if(cleaning)return
         cleaning=true;generation++;connected=false;status=message
+        main.removeCallbacks(watchBoxVolume)
         stopTone()
         val s=sender;sender=null
         val cap=capture;capture=null

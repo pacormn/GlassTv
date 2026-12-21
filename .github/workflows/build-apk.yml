@@ -230,6 +230,7 @@ jobs:
         run: |
           if gh release view v0.5.17 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Synchronisation optionnelle (activée par défaut) du volume Android vers le HomePod en arrière-plan ; les curseurs TV et HomePod gardent leurs réglages séparés.
           Actualiser le réseau : relance complète de la découverte AirPlay, avec résolution NSD séquentielle et réouverture des sockets mDNS en cas d'erreur.
           Volume TV/sortie Android et volume HomePod séparés, avec bouton couper/rétablir le son local. Le niveau HDMI fixe ou le niveau de capture dépendent du boîtier.
           Sortie audio HomePod expérimentale : Centre de contrôle → Sortie audio · HomePod. Sélectionner une enceinte AirPlay du réseau puis autoriser la capture Android.

@@ -41,6 +41,9 @@ class HomePodOutputActivity : Activity() {
     private var alac=true
     private var volume=25
     private lateinit var localAudio: AudioManager
+    private lateinit var homePodSlider: SeekBar
+    private lateinit var homePodLabel: TextView
+    private lateinit var syncButton: Button
     private lateinit var localSlider: SeekBar
     private lateinit var localLabel: TextView
     private lateinit var localMute: Button
@@ -57,6 +60,9 @@ class HomePodOutputActivity : Activity() {
                 else->"Aucune enceinte trouvée · actualise le réseau ou ajoute son IP"
             }
             syncLocalVolume()
+            val actual=prefs.getInt("volume",25).coerceIn(0,100)
+            if(volume!=actual){volume=actual;homePodSlider.progress=actual;homePodLabel.text="Volume HomePod · "+actual+" %"}
+            if(::syncButton.isInitialized)syncButton.text=syncLabel()
             handler.postDelayed(this,500)
         }
     }
@@ -86,11 +92,11 @@ class HomePodOutputActivity : Activity() {
         button("Actualiser le réseau"){restartScan()}
         discoveryStatus=text("Recherche AirPlay en cours...",14f);layout.addView(discoveryStatus)
         button("Ajouter par adresse IP"){manual()}
-        val vol=text("Volume HomePod · "+volume+" %",18f);layout.addView(vol)
-        val seek=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true;contentDescription="Volume HomePod"}
-        layout.addView(seek,LinearLayout.LayoutParams(dp(560),dp(44)))
-        seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){if(!user)return;volume=v;vol.text="Volume HomePod · "+v+" %";prefs.edit().putInt("volume",v).apply();HomePodOutputService.volume(v)}
+        homePodLabel=text("Volume HomePod · "+volume+" %",18f);layout.addView(homePodLabel)
+        homePodSlider=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true;contentDescription="Volume HomePod"}
+        layout.addView(homePodSlider,LinearLayout.LayoutParams(dp(560),dp(44)))
+        homePodSlider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){if(!user)return;volume=v;homePodLabel.text="Volume HomePod · "+v+" %";prefs.edit().putInt("volume",v).apply();HomePodOutputService.volume(v)}
             override fun onStartTrackingTouch(s:SeekBar?){}
             override fun onStopTrackingTouch(s:SeekBar?){}
         })
@@ -106,7 +112,7 @@ class HomePodOutputActivity : Activity() {
         localSlider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
             override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){
                 if(!user)return
-                try{localAudio.setStreamVolume(AudioManager.STREAM_MUSIC,v,0)}
+                try{HomePodOutputService.localAdjustment();localAudio.setStreamVolume(AudioManager.STREAM_MUSIC,v,0)}
                 catch(e:RuntimeException){Toast.makeText(this@HomePodOutputActivity,"Volume local non modifiable",Toast.LENGTH_SHORT).show()}
                 handler.postDelayed({syncLocalVolume()},200)
             }
@@ -116,12 +122,18 @@ class HomePodOutputActivity : Activity() {
         localMute=button("Couper le son TV"){
             try{
                 val muted=localAudio.isStreamMute(AudioManager.STREAM_MUSIC)
+                HomePodOutputService.localAdjustment()
                 localAudio.adjustStreamVolume(AudioManager.STREAM_MUSIC,if(muted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE,0)
                 handler.postDelayed({syncLocalVolume()},200)
             }catch(e:RuntimeException){Toast.makeText(this,"Volume local non modifiable",Toast.LENGTH_SHORT).show()}
         }
+        syncButton=button(syncLabel()){
+            val enabled=!prefs.getBoolean("link_box_volume",true)
+            prefs.edit().putBoolean("link_box_volume",enabled).apply()
+            syncButton.text=syncLabel()
+        }
         syncLocalVolume()
-        layout.addView(text("Le réglage TV commande le volume média Android/HDMI, pas le volume AirPlay. Si la capture baisse aussi ou si HDMI est fixe, utilise le volume de la TCL.",14f))
+        layout.addView(text("Les touches de volume Android pilotent aussi le HomePod lorsque la synchronisation est activée. Les deux curseurs restent séparés. Si HDMI est fixe, utilise la télécommande TCL et le curseur HomePod.",14f))
         modeButton=button(modeLabel()){chooseMode()}
         robustButton=button(robustLabel()){robust=!robust;prefs.edit().putBoolean("robust",robust).apply();robustButton.text=robustLabel();HomePodOutputService.setRobust(robust)}
         codecButton=button(codecLabel()){alac=!alac;prefs.edit().putBoolean("alac",alac).apply();codecButton.text=codecLabel();HomePodOutputService.setAlac(alac)}
@@ -166,6 +178,7 @@ class HomePodOutputActivity : Activity() {
         },350)
     }
     override fun onStop(){scanGeneration++;handler.removeCallbacksAndMessages(null);browser?.stop();browser=null;super.onStop()}
+    private fun syncLabel()="Synchroniser volume box → HomePod · "+if(prefs.getBoolean("link_box_volume",true))"Activé" else "Désactivé"
     private fun syncLocalVolume(){
         if(!::localSlider.isInitialized||!::localMute.isInitialized)return
         try{
