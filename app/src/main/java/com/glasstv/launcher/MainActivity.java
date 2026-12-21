@@ -407,12 +407,34 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==813){
+            if(result==RESULT_OK&&data!=null&&android.os.Build.VERSION.SDK_INT>=29){
+                Intent probe=new Intent(this,HomePodProbeService.class).putExtra("consent",data).putExtra("result",result);
+                startForegroundService(probe);
+            }else Toast.makeText(this,"Test audio annulé",Toast.LENGTH_SHORT).show();
+            return;
+        }
         if(request==43&&result==RESULT_OK&&data!=null&&data.getData()!=null){android.net.Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}prefs.edit().putString("saver_video",uri.toString()).apply();return;}
         if(request==42&&result==RESULT_OK&&data!=null&&data.getData()!=null) {
             android.net.Uri uri=data.getData();
             try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}
             prefs.edit().putString("backdrop",uri.toString()).apply();tmdbGeneration++;pendingMovieIndex=-1;handler.removeCallbacks(tmdbSlide);showGreeting();loadBackdrop(uri);
         }
+    }
+    private void startHomePodProbe() {
+        if(android.os.Build.VERSION.SDK_INT<29){Toast.makeText(this,"Android 10 minimum",Toast.LENGTH_LONG).show();return;}
+        if(HomePodProbeService.running()){stopService(new Intent(this,HomePodProbeService.class));return;}
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},812);return;
+        }
+        try {
+            android.media.projection.MediaProjectionManager manager=getSystemService(android.media.projection.MediaProjectionManager.class);
+            startActivityForResult(manager.createScreenCaptureIntent(),813);
+        } catch(RuntimeException e) {Toast.makeText(this,"Capture indisponible sur ce boîtier",Toast.LENGTH_LONG).show();}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] result){
+        super.onRequestPermissionsResult(request,permissions,result);
+        if(request==812&&result.length>0&&result[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startHomePodProbe();
     }
     private boolean backHeld;
     private final Runnable holdBack=()->{backHeld=true;if(panel==null)showControls();};
@@ -721,6 +743,14 @@ public class MainActivity extends Activity {
         };
         airplayStatus.postDelayed(refreshAirplayStatus,500);
         control(sheet,"Autoriser les infos de lecture",nowPlaying::permission);
+        control(sheet,"HomePod · Tester / arrêter la capture",this::startHomePodProbe);
+        TextView probeStatus=text(HomePodProbeService.status(),19,0xccffffff);
+        probeStatus.setPadding(px(10),px(6),px(10),px(18));sheet.addView(probeStatus);
+        probeStatus.post(new Runnable(){public void run(){
+            if(!probeStatus.isAttachedToWindow())return;
+            probeStatus.setText(HomePodProbeService.status());
+            probeStatus.postDelayed(this,500);
+        }});
         TextView close=control(sheet,"Fermer",this::closeControls);first.setNextFocusUpId(first.getId());close.setNextFocusDownId(close.getId());
         TextView version=text("GlassTV "+appVersion()+"  •  Interface locale",19,0x88ffffff);version.setPadding(0,px(25),0,0);sheet.addView(version);
         sheet.setTranslationX(px(90));sheet.setAlpha(0);sheet.animate().translationX(0).alpha(1).setDuration(duration(280)).setInterpolator(new DecelerateInterpolator()).start();
