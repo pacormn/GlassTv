@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
@@ -35,16 +36,24 @@ class HomePodOutputActivity : Activity() {
     private var robust=false
     private var alac=true
     private var volume=25
+    private lateinit var localAudio: AudioManager
+    private lateinit var localSlider: SeekBar
+    private lateinit var localLabel: TextView
+    private lateinit var localMute: Button
+    private var localDragging=false
     private val refresh=object:Runnable {
         override fun run(){
             stateView.text=HomePodOutputService.status
             scanButton.text="Choisir une enceinte ("+devices.size+")"
+            syncLocalVolume()
             handler.postDelayed(this,500)
         }
     }
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
         if(Build.VERSION.SDK_INT<29){Toast.makeText(this,"Android 10 minimum",Toast.LENGTH_LONG).show();finish();return}
+        localAudio=getSystemService(AudioManager::class.java)
+        volumeControlStream=AudioManager.STREAM_MUSIC
         prefs=getSharedPreferences("homepod_output",MODE_PRIVATE)
         mode=runCatching{LatencyMode.valueOf(prefs.getString("mode","LOW")!!)}.getOrDefault(LatencyMode.LOW)
         robust=prefs.getBoolean("robust",false)
@@ -64,17 +73,45 @@ class HomePodOutputActivity : Activity() {
         layout.addView(text("Diffusion expérimentale · même réseau Wi-Fi. Seuls les sons autorisés par Android sont capturés.",15f))
         scanButton=button("Choisir une enceinte"){choose()}
         button("Ajouter par adresse IP"){manual()}
-        modeButton=button(modeLabel()){chooseMode()}
-        robustButton=button(robustLabel()){robust=!robust;prefs.edit().putBoolean("robust",robust).apply();robustButton.text=robustLabel();HomePodOutputService.setRobust(robust)}
-        codecButton=button(codecLabel()){alac=!alac;prefs.edit().putBoolean("alac",alac).apply();codecButton.text=codecLabel();HomePodOutputService.setAlac(alac)}
         val vol=text("Volume HomePod · "+volume+" %",18f);layout.addView(vol)
-        val seek=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true}
+        val seek=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true;contentDescription="Volume HomePod"}
         layout.addView(seek,LinearLayout.LayoutParams(dp(560),dp(44)))
         seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){volume=v;vol.text="Volume HomePod · "+v+" %";prefs.edit().putInt("volume",v).apply();HomePodOutputService.volume(v)}
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){if(!user)return;volume=v;vol.text="Volume HomePod · "+v+" %";prefs.edit().putInt("volume",v).apply();HomePodOutputService.volume(v)}
             override fun onStartTrackingTouch(s:SeekBar?){}
             override fun onStopTrackingTouch(s:SeekBar?){}
         })
+        localLabel=text("Volume TV / sortie locale",18f);layout.addView(localLabel)
+        localSlider=SeekBar(this).apply {
+            min=localAudio.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+            max=localAudio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            progress=localAudio.getStreamVolume(AudioManager.STREAM_MUSIC)
+            keyProgressIncrement=1;isFocusable=true
+            contentDescription="Volume TV / sortie locale"
+        }
+        layout.addView(localSlider,LinearLayout.LayoutParams(dp(560),dp(44)))
+        localSlider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(s:SeekBar?,v:Int,user:Boolean){
+                if(!user)return
+                try{localAudio.setStreamVolume(AudioManager.STREAM_MUSIC,v,0)}
+                catch(e:RuntimeException){Toast.makeText(this@HomePodOutputActivity,"Volume local non modifiable",Toast.LENGTH_SHORT).show()}
+                handler.postDelayed({syncLocalVolume()},200)
+            }
+            override fun onStartTrackingTouch(s:SeekBar?){localDragging=true}
+            override fun onStopTrackingTouch(s:SeekBar?){localDragging=false;syncLocalVolume()}
+        })
+        localMute=button("Couper le son TV"){
+            try{
+                val muted=localAudio.isStreamMute(AudioManager.STREAM_MUSIC)
+                localAudio.adjustStreamVolume(AudioManager.STREAM_MUSIC,if(muted) AudioManager.ADJUST_UNMUTE else AudioManager.ADJUST_MUTE,0)
+                handler.postDelayed({syncLocalVolume()},200)
+            }catch(e:RuntimeException){Toast.makeText(this,"Volume local non modifiable",Toast.LENGTH_SHORT).show()}
+        }
+        syncLocalVolume()
+        layout.addView(text("Le réglage TV commande le volume média Android/HDMI, pas le volume AirPlay. Si la capture baisse aussi ou si HDMI est fixe, utilise le volume de la TCL.",14f))
+        modeButton=button(modeLabel()){chooseMode()}
+        robustButton=button(robustLabel()){robust=!robust;prefs.edit().putBoolean("robust",robust).apply();robustButton.text=robustLabel();HomePodOutputService.setRobust(robust)}
+        codecButton=button(codecLabel()){alac=!alac;prefs.edit().putBoolean("alac",alac).apply();codecButton.text=codecLabel();HomePodOutputService.setAlac(alac)}
         button("Son de test 440 Hz · activer / arrêter"){
             if(HomePodOutputService.connected)startService(Intent(this,HomePodOutputService::class.java).setAction("tone"))
             else Toast.makeText(this,"Connecte d'abord ton HomePod",Toast.LENGTH_SHORT).show()
@@ -83,7 +120,6 @@ class HomePodOutputActivity : Activity() {
             if(HomePodOutputService.active)startService(Intent(this,HomePodOutputService::class.java).setAction("stop"))
         }
         button("Fermer"){finish()}
-        layout.addView(text("Le son HDMI peut rester audible : règle le volume du téléviseur séparément si nécessaire. Ne coupe pas le volume Android sans vérifier la capture.",15f))
         scanButton.requestFocus()
     }
     override fun onStart(){
@@ -100,6 +136,26 @@ class HomePodOutputActivity : Activity() {
         }catch(e:Exception){Toast.makeText(this,"Détection réseau indisponible : utilise l'IP",Toast.LENGTH_LONG).show()}
     }
     override fun onStop(){handler.removeCallbacks(refresh);browser?.stop();browser=null;super.onStop()}
+    private fun syncLocalVolume(){
+        if(!::localSlider.isInitialized||!::localMute.isInitialized)return
+        try{
+            val fixed=localAudio.isVolumeFixed
+            val stream=AudioManager.STREAM_MUSIC
+            val current=localAudio.getStreamVolume(stream)
+            val max=localAudio.getStreamMaxVolume(stream)
+            val muted=localAudio.isStreamMute(stream)
+            val pct=if(max>0)(100.0*current/max).toInt() else 0
+            localLabel.text=if(fixed)"Volume TV / sortie locale · fixe (télécommande TCL)" else
+                "Volume TV / sortie locale · "+if(muted)"Muet" else "$pct % ($current/$max)"
+            localSlider.isEnabled=!fixed;localSlider.isFocusable=!fixed
+            localMute.isEnabled=!fixed;localMute.isFocusable=!fixed
+            localMute.text=if(muted)"Rétablir le son TV" else "Couper le son TV"
+            if(!localDragging&&localSlider.progress!=current)localSlider.progress=current
+        }catch(e:RuntimeException){
+            localLabel.text="Volume TV / sortie locale · indisponible"
+            localSlider.isEnabled=false;localMute.isEnabled=false
+        }
+    }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
     private fun modeLabel()="Latence · "+when(mode){LatencyMode.ULTRA->"Ultra-faible (~100 ms)";LatencyMode.LOW->"Faible (~250 ms)";LatencyMode.STABLE->"Stable (~1,5 s)";LatencyMode.SAFE->"Réseau difficile (~2 s)"}
     private fun robustLabel()="Réseau renforcé · "+if(robust)"Activé" else "Désactivé"

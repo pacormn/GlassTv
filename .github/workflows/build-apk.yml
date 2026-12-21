@@ -61,7 +61,7 @@ jobs:
       - name: Verify APK signature and Android compatibility
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.16.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.17.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/*.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/*.apk | tee dist/apk-info.txt
           grep -q "sdkVersion:'28'" dist/apk-info.txt
@@ -109,7 +109,7 @@ jobs:
           script: |
             adb shell wm size 1920x1080
             adb shell wm density 320
-            adb install dist/GlassTV-0.5.16.apk
+            adb install dist/GlassTV-0.5.17.apk
             cat /tmp/glasstv-playback.mp4 | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p files; cat > files/playback-test.mp4"'
             printf '<map><string name="saver_video">file:///data/user/0/com.glasstv.launcher/files/playback-test.mp4</string></map>' | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p shared_prefs; cat > shared_prefs/appearance.xml"'
             adb shell am start -W -n com.glasstv.launcher/.MainActivity
@@ -184,6 +184,20 @@ jobs:
             adb shell input keyevent 82
             sleep 1
             adb exec-out screencap -p > screenshots/airplay-controls.png
+            adb shell input keyevent 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20 20
+            adb shell input keyevent 19 23
+            sleep 2
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity.*HomePodOutputActivity'
+            adb shell uiautomator dump /sdcard/volumes.xml
+            adb pull /sdcard/volumes.xml screenshots/volumes.xml
+            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Volume HomePod" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
+            adb shell input keyevent 20 20 20
+            sleep 1
+            adb shell uiautomator dump /sdcard/volumes-local.xml
+            adb pull /sdcard/volumes-local.xml screenshots/volumes-local.xml
+            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes-local.xml").iter("node")); assert any("Volume TV / sortie locale" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
+            adb exec-out screencap -p > screenshots/homepod-volumes.png
+            adb shell input keyevent 4
             adb logcat -d -b crash > screenshots/crash.txt
             test ! -s screenshots/crash.txt
       - uses: actions/upload-artifact@v4
@@ -207,13 +221,14 @@ jobs:
           path: dist
       - name: Publish installable preview APK
         run: |
-          if gh release view v0.5.16 >/dev/null 2>&1; then exit 0; fi
+          if gh release view v0.5.17 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Volume TV/sortie Android et volume HomePod séparés, avec bouton couper/rétablir le son local. Le niveau HDMI fixe ou le niveau de capture dépendent du boîtier.
           Sortie audio HomePod expérimentale : Centre de contrôle → Sortie audio · HomePod. Sélectionner une enceinte AirPlay du réseau puis autoriser la capture Android.
           Émission AirPlay 2 basée sur AirBridge (Apache-2.0/LGPL-2.1+), mode faible latence, volume et son de test. Une enceinte à la fois ; validation sur HomePod physique encore requise.
           Les applications interdisant la capture ne peuvent pas être diffusées. La synchronisation globale de la TV et la coupure du son HDMI ne sont pas garanties.
           Installer par-dessus GlassTV avec la même signature permanente. Réception AirPlay existante conservée.
           NOTES
-          gh release create v0.5.16 dist/GlassTV-0.5.16.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.16 — Sortie audio HomePod (expérimentale)" --notes-file notes.md --prerelease
+          gh release create v0.5.17 dist/GlassTV-0.5.17.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.17 — Volumes TV et HomePod séparés" --notes-file notes.md --prerelease
 
 
