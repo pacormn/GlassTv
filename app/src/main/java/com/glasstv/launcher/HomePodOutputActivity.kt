@@ -23,6 +23,10 @@ import com.airbridge.app.airplay.RaopSender.LatencyMode
 class HomePodOutputActivity : Activity() {
     private val handler=Handler(Looper.getMainLooper())
     private var browser: MdnsDiscoverer?=null
+    private var scanGeneration=0
+    private var scanStarted=0L
+    private var scanFailed=false
+    private lateinit var discoveryStatus: TextView
     private var devices: List<AirplayDevice> = emptyList()
     private var selected: AirplayDevice?=null
     private lateinit var stateView: TextView
@@ -45,6 +49,13 @@ class HomePodOutputActivity : Activity() {
         override fun run(){
             stateView.text=HomePodOutputService.status
             scanButton.text="Choisir une enceinte ("+devices.size+")"
+            val elapsed=android.os.SystemClock.elapsedRealtime()-scanStarted
+            discoveryStatus.text=when {
+                scanFailed->"Recherche indisponible · ajoute l\u0027IP de l\u0027enceinte"
+                devices.isNotEmpty()->"${devices.size} enceinte(s) détectée(s)"
+                elapsed<12000->"Recherche AirPlay en cours..."
+                else->"Aucune enceinte trouvée · actualise le réseau ou ajoute son IP"
+            }
             syncLocalVolume()
             handler.postDelayed(this,500)
         }
@@ -72,6 +83,8 @@ class HomePodOutputActivity : Activity() {
         stateView=text(HomePodOutputService.status,19f);layout.addView(stateView)
         layout.addView(text("Diffusion expérimentale · même réseau Wi-Fi. Seuls les sons autorisés par Android sont capturés.",15f))
         scanButton=button("Choisir une enceinte"){choose()}
+        button("Actualiser le réseau"){restartScan()}
+        discoveryStatus=text("Recherche AirPlay en cours...",14f);layout.addView(discoveryStatus)
         button("Ajouter par adresse IP"){manual()}
         val vol=text("Volume HomePod · "+volume+" %",18f);layout.addView(vol)
         val seek=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true;contentDescription="Volume HomePod"}
@@ -126,16 +139,33 @@ class HomePodOutputActivity : Activity() {
         super.onStart()
         if(Build.VERSION.SDK_INT<29||!::stateView.isInitialized)return
         handler.post(refresh)
-        try{
-            browser=MdnsDiscoverer(applicationContext,{ found ->
-                val filtered=found.filter{!it.name.equals("GlassTV",true)}
-                    .sortedWith(compareBy<AirplayDevice>{if(it.type.contains("_airplay"))0 else 1}.thenBy{it.name})
-                    .distinctBy{it.host}
-                runOnUiThread{devices=filtered}
-            },{android.util.Log.d("GlassTVHomePod",it)}).also{it.start()}
-        }catch(e:Exception){Toast.makeText(this,"Détection réseau indisponible : utilise l'IP",Toast.LENGTH_LONG).show()}
+        restartScan()
     }
-    override fun onStop(){handler.removeCallbacks(refresh);browser?.stop();browser=null;super.onStop()}
+    private fun restartScan(){
+        val gen=++scanGeneration
+        browser?.stop();browser=null
+        devices=emptyList();scanFailed=false
+        scanStarted=android.os.SystemClock.elapsedRealtime()
+        discoveryStatus.text="Recherche AirPlay en cours..."
+        scanButton.text="Choisir une enceinte (0)"
+        handler.postDelayed({
+            if(gen!=scanGeneration||isFinishing||isDestroyed)return@postDelayed
+            try{
+                val next=MdnsDiscoverer(applicationContext,{ found ->
+                    val filtered=found.filter{!it.name.equals("GlassTV",true)}
+                        .sortedWith(compareBy<AirplayDevice>{if(it.type.contains("_airplay"))0 else 1}.thenBy{it.name})
+                        .distinctBy{it.host}
+                    runOnUiThread{if(gen==scanGeneration)devices=filtered}
+                },{android.util.Log.d("GlassTVHomePod",it)})
+                browser=next;next.start()
+            }catch(e:Exception){
+                browser?.stop();browser=null;scanFailed=true
+                android.util.Log.w("GlassTVHomePod","Discovery restart failed",e)
+                discoveryStatus.text="Recherche indisponible · ajoute l'IP de l'enceinte"
+            }
+        },350)
+    }
+    override fun onStop(){scanGeneration++;handler.removeCallbacksAndMessages(null);browser?.stop();browser=null;super.onStop()}
     private fun syncLocalVolume(){
         if(!::localSlider.isInitialized||!::localMute.isInitialized)return
         try{
@@ -186,6 +216,8 @@ class HomePodOutputActivity : Activity() {
     private fun connect(d:AirplayDevice){
         if(HomePodOutputService.active){Toast.makeText(this,"Arrête la diffusion en cours avant de changer d'enceinte.",Toast.LENGTH_LONG).show();return}
         selected=d
+        // Keep the last working address available for manual reconnect after discovery loss.
+        if(d.host.matches(Regex("[0-9.]+")))prefs.edit().putString("manual_ip",d.host).apply()
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             pendingPermission=true;requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO),91);return
         }

@@ -190,8 +190,15 @@ jobs:
             adb shell dumpsys activity activities | grep -E 'mResumedActivity.*HomePodOutputActivity'
             adb shell uiautomator dump /sdcard/volumes.xml
             adb pull /sdcard/volumes.xml screenshots/volumes.xml
-            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Volume HomePod" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
-            adb shell input keyevent 20 20 20
+            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Actualiser le réseau" in n.get("text","") for n in nodes), nodes'
+            adb shell input keyevent 20 23
+            sleep 1
+            adb shell input keyevent 20 20
+            sleep 1
+            adb shell uiautomator dump /sdcard/volumes-homepod.xml
+            adb pull /sdcard/volumes-homepod.xml screenshots/volumes-homepod.xml
+            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes-homepod.xml").iter("node")); assert any("Volume HomePod" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
+            adb shell input keyevent 20
             sleep 1
             adb shell uiautomator dump /sdcard/volumes-local.xml
             adb pull /sdcard/volumes-local.xml screenshots/volumes-local.xml
@@ -223,6 +230,7 @@ jobs:
         run: |
           if gh release view v0.5.17 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Actualiser le réseau : relance complète de la découverte AirPlay, avec résolution NSD séquentielle et réouverture des sockets mDNS en cas d'erreur.
           Volume TV/sortie Android et volume HomePod séparés, avec bouton couper/rétablir le son local. Le niveau HDMI fixe ou le niveau de capture dépendent du boîtier.
           Sortie audio HomePod expérimentale : Centre de contrôle → Sortie audio · HomePod. Sélectionner une enceinte AirPlay du réseau puis autoriser la capture Android.
           Émission AirPlay 2 basée sur AirBridge (Apache-2.0/LGPL-2.1+), mode faible latence, volume et son de test. Une enceinte à la fois ; validation sur HomePod physique encore requise.

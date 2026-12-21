@@ -7,6 +7,8 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.DatagramPacket
@@ -40,7 +42,7 @@ class MdnsDiscoverer(
     private val log: (String) -> Unit = {}
 ) {
     private var thread: Thread? = null
-    private var socket: MulticastSocket? = null
+    @Volatile private var socket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var unicastFallback = false
     private var nsdManager: NsdManager? = null
@@ -48,6 +50,11 @@ class MdnsDiscoverer(
     @Volatile private var running = false
 
     private val pending = LinkedHashMap<String, Pending>()
+    private val hostIps = LinkedHashMap<String,String>()
+    private val nsdHandler = Handler(Looper.getMainLooper())
+    private val resolveQueue = java.util.ArrayDeque<NsdServiceInfo>()
+    private val resolvingKeys = HashSet<String>()
+    private var resolving = false
     private val devices = LinkedHashMap<String, AirplayDevice>()
     private val rawKeys = HashSet<String>()
     private val lastSeen = HashMap<String, Long>()
@@ -66,10 +73,14 @@ class MdnsDiscoverer(
         if (running) return
         running = true
         startNsd()
-        val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-        multicastLock = wm.createMulticastLock("airbridge-mdns").apply {
-            setReferenceCounted(false)
-            acquire()
+        try {
+            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+            multicastLock = wm.createMulticastLock("airbridge-mdns").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (e: Exception) {
+            log("Multicast lock unavailable: "+e.message)
         }
         thread = Thread({ loop() }, "mdns-browser").also { it.start() }
     }
@@ -77,6 +88,8 @@ class MdnsDiscoverer(
     fun stop() {
         running = false
         stopNsd()
+        nsdHandler.removeCallbacksAndMessages(null)
+        resolveQueue.clear();resolvingKeys.clear();resolving=false
         try {
             socket?.close()
         } catch (_: Exception) {
@@ -104,13 +117,7 @@ class MdnsDiscoverer(
                     }
 
                     override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-                        val before = devices.size
-                        devices.entries.removeAll { e ->
-                            e.value.name == serviceInfo.serviceName && e.value.type == serviceInfo.serviceType
-                        }
-                        if (devices.size != before) {
-                            listener(devices.values.toList())
-                        }
+                        removeNsd(serviceInfo)
                     }
 
                     override fun onDiscoveryStopped(serviceType: String) = Unit
@@ -142,55 +149,65 @@ class MdnsDiscoverer(
     }
 
     private fun handleNsdFound(info: NsdServiceInfo) {
-        val nm = nsdManager ?: return
-        try {
-            nm.resolveService(
-                info,
-                object : NsdManager.ResolveListener {
-                    override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                        log("Nsd 解析失败 ${serviceInfo.serviceName}: code=$errorCode")
-                    }
+        nsdHandler.post {
+            if (!running) return@post
+            val key=info.serviceType+"|"+info.serviceName
+            if(resolvingKeys.add(key)){resolveQueue.add(info);resolveNext()}
+        }
+    }
 
-                    override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                        val host = if (Build.VERSION.SDK_INT >= 34) {
-                            serviceInfo.hostAddresses
-                                ?.firstOrNull { it is Inet4Address }
-                                ?.hostAddress
-                                ?: serviceInfo.hostAddresses?.firstOrNull()?.hostAddress
-                        } else {
+    private fun resolveNext() {
+        if(!running||resolving)return
+        val nm=nsdManager?:return
+        val info=resolveQueue.poll()?:return
+        val key=info.serviceType+"|"+info.serviceName
+        resolving=true
+        fun next(){
+            nsdHandler.post {
+                resolving=false;resolvingKeys.remove(key)
+                if(running)nsdHandler.postDelayed({resolveNext()},180)
+            }
+        }
+        try {
+            nm.resolveService(info,object:NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo:NsdServiceInfo,errorCode:Int){
+                    log("NSD resolve failed: "+serviceInfo.serviceName+" ("+errorCode+")")
+                    next()
+                }
+                override fun onServiceResolved(serviceInfo:NsdServiceInfo){
+                    try{
+                        if(!running)return
+                        val host=if(Build.VERSION.SDK_INT>=34){
+                            serviceInfo.hostAddresses?.firstOrNull{it is Inet4Address}?.hostAddress
+                                ?:serviceInfo.hostAddresses?.firstOrNull()?.hostAddress
+                        }else{
                             @Suppress("DEPRECATION")
                             serviceInfo.host?.hostAddress
                         } ?: return
-                        if (host.isBlank()) return
-                        val attrs = serviceInfo.attributes
-                        val txt = HashMap<String, String>()
-                        for ((k, v) in attrs) {
-                            txt[k.lowercase()] = String(v, Charsets.UTF_8)
-                        }
-                        val type = serviceInfo.serviceType ?: "_airplay._tcp."
-                        val model = txt["model"] ?: txt["am"]
-                        val sf = txt["sf"]?.toLongOrNull(16)
-                        val dev = AirplayDevice(
-                            name = serviceInfo.serviceName,
-                            host = host,
-                            port = serviceInfo.port,
-                            model = model,
-                            sf = sf,
-                            txt = txt,
-                            type = type
-                        )
-                        val key = "$type|${dev.name}|${dev.host}:${dev.port}"
-                        val prevSize = devices.size
-                        devices[key] = dev
-                        if (devices.size != prevSize) {
-                            listener(devices.values.toList())
-                        }
-                    }
+                        if(host.isBlank()||serviceInfo.port<=0)return
+                        val txt=serviceInfo.attributes.mapKeys{it.key.lowercase()}.mapValues{String(it.value,Charsets.UTF_8)}
+                        val dev=AirplayDevice(name=serviceInfo.serviceName.substringAfterLast('@'),host=host,port=serviceInfo.port,
+                            model=txt["model"]?:txt["am"],sf=txt["sf"]?.removePrefix("0x")?.toLongOrNull(16),txt=txt,type=serviceInfo.serviceType?:"_airplay._tcp.")
+                        putNsd("nsd|"+key,dev)
+                    }finally{next()}
                 }
-            )
-        } catch (e: Exception) {
-            log("Nsd 解析异常: ${e.message}")
-        }
+            })
+        }catch(e: Exception){log("NSD resolve unavailable: "+e.message);next()}
+    }
+
+    @Synchronized private fun putNsd(key:String,dev:AirplayDevice){
+        if(!running)return
+        val changed=devices[key]!=dev;devices[key]=dev
+        if(changed)listener(devices.values.toList())
+    }
+    @Synchronized private fun removeNsd(info:NsdServiceInfo){
+        if(!running)return
+        if(devices.remove("nsd|"+info.serviceType+"|"+info.serviceName)!=null)listener(devices.values.toList())
+    }
+    @Synchronized private fun expireRaw(now:Long){
+        val stale=rawKeys.filter{(lastSeen[it]?:0L)<now-120000}
+        for(k in stale){devices.remove(k);rawKeys.remove(k);lastSeen.remove(k)}
+        if(stale.isNotEmpty())listener(devices.values.toList())
     }
 
     // ---- mDNS wire helpers -------------------------------------------------
@@ -329,6 +346,12 @@ class MdnsDiscoverer(
     // ---- browser loop ------------------------------------------------------
 
     private fun loop() {
+        while(running){
+            try{browseOnce()}catch(e:Exception){if(running)log("mDNS retry: "+e.message)}finally{try{socket?.close()}catch(_:Exception){};socket=null}
+            if(running)try{Thread.sleep(1000)}catch(e:InterruptedException){return}
+        }
+    }
+    private fun browseOnce() {
         var socketOk = false
         while (running && !socketOk) {
             socketOk = openSocket()
@@ -364,15 +387,7 @@ class MdnsDiscoverer(
             }
             loopCount++
             if (loopCount % 8 == 0) {
-                val stale = rawKeys.filter { (lastSeen[it] ?: 0L) < now - 30_000 }
-                for (k in stale) {
-                    devices.remove(k)
-                    rawKeys.remove(k)
-                    lastSeen.remove(k)
-                }
-                if (stale.isNotEmpty()) {
-                    listener(devices.values.toList())
-                }
+                expireRaw(now)
             }
             try {
                 val p = DatagramPacket(buf, buf.size)
@@ -384,14 +399,8 @@ class MdnsDiscoverer(
             } catch (e: java.net.SocketTimeoutException) {
                 // normal
             } catch (e: IOException) {
-                if (running) {
-                    // socket died; retry after a pause
-                    try {
-                        Thread.sleep(1000)
-                    } catch (ie: InterruptedException) {
-                        break
-                    }
-                }
+                // Reopen the socket on the next pass instead of looping on a dead socket.
+                break
             }
         }
         try {
@@ -428,6 +437,7 @@ class MdnsDiscoverer(
             }
         }
         socket = s
+        if(!running){s.close();socket=null;return false}
         val msg = if (unicastFallback) "mDNS: 5353 端口被占用，使用单播回退模式" else "mDNS: 组播模式"
         android.util.Log.d("AirBridge", msg)
         log(msg)
@@ -460,6 +470,7 @@ class MdnsDiscoverer(
 
     @Synchronized
     private fun handleRecord(r: Record) {
+        if(!running)return
         when (r.type) {
             12 -> { // PTR: name = service, target = instance
                 val svc = r.name
@@ -479,10 +490,13 @@ class MdnsDiscoverer(
                 }
                 p.port = r.port
                 p.host = r.host
+                p.ip = r.host?.let{hostIps[it]}
                 maybeEmit(r.name, p)
             }
             1 -> { // A: name = host fqdn
                 val ip = r.ip ?: return
+                if(hostIps.size>512)hostIps.clear()
+                hostIps[r.name]=ip
                 for ((instance, p) in pending) {
                     if (p.host == r.name) {
                         p.ip = ip
@@ -518,8 +532,8 @@ class MdnsDiscoverer(
         val type = p.type
         val key = "$type|$instance"
         val model = p.txt["model"] ?: p.txt["am"]
-        val features = p.txt["features"]?.substringBefore(',')?.toLongOrNull(16)
-        val sf = p.txt["sf"]?.toLongOrNull(16)
+        val features = p.txt["features"]?.substringBefore(',')?.removePrefix("0x")?.toLongOrNull(16)
+        val sf = p.txt["sf"]?.removePrefix("0x")?.toLongOrNull(16)
         val dev = AirplayDevice(
             name = name,
             host = host,
