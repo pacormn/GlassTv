@@ -190,10 +190,10 @@ jobs:
             adb shell dumpsys activity activities | grep -E 'mResumedActivity.*HomePodOutputActivity'
             adb shell uiautomator dump /sdcard/volumes.xml
             adb pull /sdcard/volumes.xml screenshots/volumes.xml
-            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Actualiser le réseau" in n.get("text","") for n in nodes), nodes'
+            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Actualiser le réseau" in n.get("text","") for n in nodes), nodes; assert any("Créer une paire de HomePods" in n.get("text","") for n in nodes), nodes'
             adb shell input keyevent 20 23
             sleep 1
-            adb shell input keyevent 20 20
+            adb shell input keyevent 20 20 20
             sleep 1
             adb shell uiautomator dump /sdcard/volumes-homepod.xml
             adb pull /sdcard/volumes-homepod.xml screenshots/volumes-homepod.xml
@@ -230,14 +230,15 @@ jobs:
         run: |
           if gh release view v0.5.17 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Paire HomePod expérimentale : deux enceintes sélectionnées gauche/droite, horloge NTP et démarrage communs. Notifications d'état natives. La synchronisation réelle doit être testée sur deux appareils.
           Synchronisation optionnelle (activée par défaut) du volume Android vers le HomePod en arrière-plan ; les curseurs TV et HomePod gardent leurs réglages séparés.
           Actualiser le réseau : relance complète de la découverte AirPlay, avec résolution NSD séquentielle et réouverture des sockets mDNS en cas d'erreur.
           Volume TV/sortie Android et volume HomePod séparés, avec bouton couper/rétablir le son local. Le niveau HDMI fixe ou le niveau de capture dépendent du boîtier.
           Sortie audio HomePod expérimentale : Centre de contrôle → Sortie audio · HomePod. Sélectionner une enceinte AirPlay du réseau puis autoriser la capture Android.
-          Émission AirPlay 2 basée sur AirBridge (Apache-2.0/LGPL-2.1+), mode faible latence, volume et son de test. Une enceinte à la fois ; validation sur HomePod physique encore requise.
+          Émission AirPlay 2 basée sur AirBridge (Apache-2.0/LGPL-2.1+), mode faible latence, volume et son de test. La paire de deux enceintes est expérimentale ; validation sur HomePods physiques requise.
           Les applications interdisant la capture ne peuvent pas être diffusées. La synchronisation globale de la TV et la coupure du son HDMI ne sont pas garanties.
           Installer par-dessus GlassTV avec la même signature permanente. Réception AirPlay existante conservée.
           NOTES
-          gh release create v0.5.17 dist/GlassTV-0.5.17.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.17 — Volumes TV et HomePod séparés" --notes-file notes.md --prerelease
+          gh release create v0.5.17 dist/GlassTV-0.5.17.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.17 — HomePod : volumes, découverte et paire" --notes-file notes.md --prerelease
 
 

@@ -29,6 +29,7 @@ class HomePodOutputActivity : Activity() {
     private lateinit var discoveryStatus: TextView
     private var devices: List<AirplayDevice> = emptyList()
     private var selected: AirplayDevice?=null
+    private var selectedRight: AirplayDevice?=null
     private lateinit var stateView: TextView
     private lateinit var scanButton: Button
     private lateinit var modeButton: Button
@@ -86,12 +87,13 @@ class HomePodOutputActivity : Activity() {
             setOnClickListener{action()}
         }
         layout.addView(text("Sortie audio · HomePod",28f))
-        stateView=text(HomePodOutputService.status,19f);layout.addView(stateView)
+        stateView=text(HomePodOutputService.status,19f).apply{background=android.graphics.drawable.GradientDrawable().apply{setColor(0xff26364b.toInt());cornerRadius=dp(12).toFloat()};setPadding(dp(18),dp(10),dp(18),dp(10))};layout.addView(stateView)
         layout.addView(text("Diffusion expérimentale · même réseau Wi-Fi. Seuls les sons autorisés par Android sont capturés.",15f))
         scanButton=button("Choisir une enceinte"){choose()}
         button("Actualiser le réseau"){restartScan()}
         discoveryStatus=text("Recherche AirPlay en cours...",14f);layout.addView(discoveryStatus)
         button("Ajouter par adresse IP"){manual()}
+        button("Créer une paire de HomePods"){choosePair()}
         homePodLabel=text("Volume HomePod · "+volume+" %",18f);layout.addView(homePodLabel)
         homePodSlider=SeekBar(this).apply{max=100;progress=volume;keyProgressIncrement=5;isFocusable=true;contentDescription="Volume HomePod"}
         layout.addView(homePodSlider,LinearLayout.LayoutParams(dp(560),dp(44)))
@@ -216,6 +218,30 @@ class HomePodOutputActivity : Activity() {
         if(list.isEmpty()){Toast.makeText(this,"Aucune enceinte découverte pour l'instant. Vérifie le réseau ou ajoute son IP.",Toast.LENGTH_LONG).show();return}
         AlertDialog.Builder(this).setTitle("Enceintes AirPlay").setItems(list.map{it.name+" · "+it.host}.toTypedArray()){_,i->connect(list[i])}.setNegativeButton("Annuler",null).show()
     }
+    private fun choosePair(){
+        if(HomePodOutputService.active){Toast.makeText(this,"Arrête la diffusion en cours avant de créer une paire.",Toast.LENGTH_LONG).show();return}
+        val list=devices
+        if(list.size<2){manualPair();return}
+        AlertDialog.Builder(this).setTitle("Paire expérimentale · enceinte gauche").setItems(list.map{it.name+" · "+it.host}.toTypedArray()){_,leftIndex->
+            val left=list[leftIndex];val rightList=list.filter{it.host!=left.host}
+            AlertDialog.Builder(this).setTitle("Paire · enceinte droite")
+                .setItems(rightList.map{it.name+" · "+it.host}.toTypedArray()){_,rightIndex->connect(left,rightList[rightIndex])}
+                .setNegativeButton("Annuler",null).show()
+        }.setNeutralButton("Adresses IP"){_,_->manualPair()}.setNegativeButton("Annuler",null).show()
+    }
+    private fun manualPair(){
+        val container=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8))}
+        val left=EditText(this).apply{hint="IP enceinte gauche";inputType=InputType.TYPE_CLASS_TEXT;setSingleLine(true);setText(prefs.getString("pair_left_ip",""))}
+        val right=EditText(this).apply{hint="IP enceinte droite";inputType=InputType.TYPE_CLASS_TEXT;setSingleLine(true);setText(prefs.getString("pair_right_ip",""))}
+        container.addView(left);container.addView(right)
+        fun valid(host:String):Boolean{val parts=host.split(".").map{it.toIntOrNull()};return parts.size==4&&parts.all{it!=null&&it in 0..255}}
+        AlertDialog.Builder(this).setTitle("Paire HomePod · adresses IP (port 7000)").setView(container)
+            .setPositiveButton("Connecter"){_,_->
+                val l=left.text.toString().trim();val rr=right.text.toString().trim()
+                if(!valid(l)||!valid(rr)||l==rr){Toast.makeText(this,"Deux adresses IPv4 distinctes sont nécessaires",Toast.LENGTH_LONG).show()}
+                else connect(AirplayDevice(name="HomePod gauche",host=l,port=7000),AirplayDevice(name="HomePod droite",host=rr,port=7000))
+            }.setNegativeButton("Annuler",null).show()
+    }
     private fun manual(){
         val ip=EditText(this).apply{hint="192.168.1.50";inputType=InputType.TYPE_CLASS_TEXT;setSingleLine(true);setText(prefs.getString("manual_ip",""))}
         AlertDialog.Builder(this).setTitle("Adresse IP du HomePod (port 7000)").setView(ip).setNegativeButton("Annuler",null)
@@ -226,9 +252,10 @@ class HomePodOutputActivity : Activity() {
                 else {prefs.edit().putString("manual_ip",host).apply();connect(AirplayDevice(name="HomePod "+host,host=host,port=7000))}
             }.show()
     }
-    private fun connect(d:AirplayDevice){
+    private fun connect(d:AirplayDevice,right:AirplayDevice?=null){
         if(HomePodOutputService.active){Toast.makeText(this,"Arrête la diffusion en cours avant de changer d'enceinte.",Toast.LENGTH_LONG).show();return}
-        selected=d
+        selected=d;selectedRight=right
+        if(right!=null)prefs.edit().putString("pair_left_ip",d.host).putString("pair_right_ip",right.host).apply()
         // Keep the last working address available for manual reconnect after discovery loss.
         if(d.host.matches(Regex("[0-9.]+")))prefs.edit().putString("manual_ip",d.host).apply()
         if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
@@ -252,7 +279,8 @@ class HomePodOutputActivity : Activity() {
             startForegroundService(Intent(this,HomePodOutputService::class.java).setAction("start")
                 .putExtra("consent",data).putExtra("result",result).putExtra("host",d.host).putExtra("port",d.port)
                 .putExtra("name",d.name).putExtra("sf",d.sf?:-1L).putExtra("type",d.type).putExtra("model",d.model)
-                .putExtra("mode",mode.name).putExtra("robust",robust).putExtra("alac",alac).putExtra("volume",volume))
+                .putExtra("mode",mode.name).putExtra("robust",robust).putExtra("alac",alac).putExtra("volume",volume)
+                .apply {selectedRight?.let { putExtra("rightHost",it.host).putExtra("rightPort",it.port).putExtra("rightName",it.name).putExtra("rightSf",it.sf?:-1L).putExtra("rightType",it.type).putExtra("rightModel",it.model) } })
         }catch(e:Exception){Toast.makeText(this,"Impossible de démarrer la diffusion",Toast.LENGTH_LONG).show()}
     }
 }

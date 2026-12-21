@@ -31,8 +31,25 @@ import android.os.SystemClock
  */
 class RaopSender(
     private val device: AirplayDevice,
-    private val listener: Listener
+    private val listener: Listener,
+    private val sharedStart: SharedStart? = null
 ) {
+    /** Common monotonic/NTP clock and start barrier for two independently negotiated streams. */
+    class SharedStart(participants:Int) {
+        private val anchorMs=System.currentTimeMillis()
+        private val anchorNanos=SystemClock.elapsedRealtimeNanos()
+        @Volatile private var commonStart=0L
+        private val barrier=java.util.concurrent.CyclicBarrier(participants){
+            commonStart=ntpNow()+0x40000000L
+        }
+        fun ntpNow():Long{
+            val us=anchorMs*1000L+(SystemClock.elapsedRealtimeNanos()-anchorNanos)/1000L
+            val sec=us/1000000L;val frac=us%1000000L
+            return ((sec+0x83AA7E80L) shl 32) or ((frac shl 32)/1000000L)
+        }
+        fun awaitStart():Long{barrier.await(35,java.util.concurrent.TimeUnit.SECONDS);return commonStart}
+        fun abort(){barrier.reset()}
+    }
     val deviceName: String get() = device.name
 
     interface Listener {
@@ -810,8 +827,10 @@ class RaopSender(
         // 握手期间捕获的音频是“过去时”，清空后再开始，避免开播突发追赶
         ring.clear()
         // P1: 静音 AudioTrack 主时钟，把发送节拍锁定到硬件时钟
-        masterClock = AudioMasterClock(RATE) { msg -> listener.onLog(msg) }
-        masterClock?.start()
+        if(sharedStart==null){
+            masterClock = AudioMasterClock(RATE) { msg -> listener.onLog(msg) }
+            masterClock?.start()
+        }
         // P2: UDP connect 降低每次发包开销；失败自动退回普通发送
         try {
             val addr = deviceAddress ?: InetAddress.getByName(device.host)
@@ -820,6 +839,11 @@ class RaopSender(
             }
         } catch (_: Exception) {
         }
+        if(sharedStart!=null){
+            try{startTs=ntp2ts(sharedStart.awaitStart(), RATE)}
+            catch(e:Exception){running=false;throw IOException("Synchronisation de la paire impossible",e)}
+        }
+        if(!running)throw IOException("Diffusion arrêtée")
         sendSyncPacket(true)
         synchronized(volumeLock) {
             // Default to 25% on a fresh connection so users are not startled.
@@ -1863,6 +1887,7 @@ class RaopSender(
     private fun rtptime32(): Long = (latencyFrames + framesSent) and 0xFFFFFFFFL
 
     private fun ntpNow(): Long {
+        sharedStart?.let{return it.ntpNow()}
         // Monotonic high-resolution clock anchored to wall time at connect:
         // microsecond precision without wall-clock jumps.
         val us = wallMs0 * 1000L + (android.os.SystemClock.elapsedRealtimeNanos() - elapsedNanos0) / 1000L
