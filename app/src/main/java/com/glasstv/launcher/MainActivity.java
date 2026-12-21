@@ -721,6 +721,7 @@ public class MainActivity extends Activity {
         };
         airplayStatus.postDelayed(refreshAirplayStatus,500);
         control(sheet,"Autoriser les infos de lecture",nowPlaying::permission);
+        control(sheet,"Sortie audio · HomePod",()->{if(android.os.Build.VERSION.SDK_INT>=29){closeControls();startActivity(new Intent(this,HomePodOutputActivity.class));}else Toast.makeText(this,"Android 10 minimum",Toast.LENGTH_SHORT).show();});
         TextView close=control(sheet,"Fermer",this::closeControls);first.setNextFocusUpId(first.getId());close.setNextFocusDownId(close.getId());
         TextView version=text("GlassTV "+appVersion()+"  •  Interface locale",19,0x88ffffff);version.setPadding(0,px(25),0,0);sheet.addView(version);
         sheet.setTranslationX(px(90));sheet.setAlpha(0);sheet.animate().translationX(0).alpha(1).setDuration(duration(280)).setInterpolator(new DecelerateInterpolator()).start();
