@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_return_label">GlassTV · Retour Maison</string>
+    <string name="home_return_description">Option facultative : ouvre GlassTV quand un accueil Google TV ou Android TV apparaît. Ne lit pas l’écran, ne capture pas les touches. Désactivable à tout moment.</string>
+</resources>

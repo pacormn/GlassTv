@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Preserve Android's ordinary trust policy and prohibit cleartext. -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors><certificates src="system"/></trust-anchors>
+    </base-config>
+    <!-- Apple's aerial-video server uses Apple's private PKI.
+         Add the official Apple Inc. Root ONLY for this exact host. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="false">sylvan.apple.com</domain>
+        <trust-anchors>
+            <certificates src="system"/>
+            <certificates src="@raw/apple_root_ca"/>
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

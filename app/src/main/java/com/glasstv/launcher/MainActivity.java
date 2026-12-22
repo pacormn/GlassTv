@@ -407,6 +407,9 @@ public class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==41||request==44){
+            handler.postDelayed(()->{if(!isFinishing()&&!isDestroyed())showHomeStatus();},350);return;
+        }
         if(request==43&&result==RESULT_OK&&data!=null&&data.getData()!=null){android.net.Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}prefs.edit().putString("saver_video",uri.toString()).apply();return;}
         if(request==42&&result==RESULT_OK&&data!=null&&data.getData()!=null) {
             android.net.Uri uri=data.getData();
@@ -689,7 +692,7 @@ public class MainActivity extends Activity {
         TextView first=control(sheet,"Réglages Android TV",()->{try{startActivity(new Intent(Settings.ACTION_SETTINGS));}catch(android.content.ActivityNotFoundException e){Toast.makeText(this,"Réglages indisponibles",Toast.LENGTH_SHORT).show();}});
         control(sheet,"Ambiance  ·  "+new String[]{"Crépuscule","Océan","Minuit"}[palette],()->new AlertDialog.Builder(this).setTitle("Ambiance").setSingleChoiceItems(new String[]{"Crépuscule","Océan","Minuit"},palette,(d,which)->{palette=which;prefs.edit().putInt("palette",which).apply();wallpaper.reset();d.dismiss();closeControls();}).show());
         control(sheet,"Animations  ·  "+(reduced?"Réduites":"Fluides"),()->{reduced=!reduced;prefs.edit().putBoolean("reduced",reduced).apply();closeControls();});
-        control(sheet,"Définir comme accueil",this::requestHome);
+        control(sheet,"Accueil · "+(isDefaultHome()?"GlassTV":"À configurer"),this::requestHome);
         control(sheet,"Télécommande",this::remoteSettings);
         control(sheet,"Mises à jour auto · "+(updates.enabled()?"Activées":"Désactivées"),()->{updates.toggle();closeControls();});
         control(sheet,"Rechercher une mise à jour",()->{closeControls();updates.check(true);});
@@ -735,25 +738,96 @@ public class MainActivity extends Activity {
     }
     private void closeControls(){if(panel==null)return;root.removeView(panel);panel=null;nowPlaying.clearCard();scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);headerButton.setFocusable(true);if(lastFocus!=null)lastFocus.requestFocus();}
     @Override public void onBackPressed(){if(panel!=null)closeControls();else if(!cards.isEmpty()){appsPage=false;animatePage(0,false);cards.get(0).requestFocus();}}
+    // The HOME role alone does not establish which activity the device actually resolves.
+    private ResolveInfo resolvedHome() {
+        Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME);
+        return getPackageManager().resolveActivity(home,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+    }
+    private boolean isDefaultHome() {
+        ResolveInfo resolved=resolvedHome();
+        return resolved!=null&&resolved.activityInfo!=null&&getPackageName().equals(resolved.activityInfo.packageName);
+    }
+    private String homeDescription() {
+        ResolveInfo resolved=resolvedHome();
+        if(resolved==null||resolved.activityInfo==null||"android".equals(resolved.activityInfo.packageName))
+            return "Aucun accueil unique confirmé par Android";
+        return resolved.loadLabel(getPackageManager())+" ("+resolved.activityInfo.packageName+")";
+    }
+    private void openHomeSettings() {
+        if(HomeReturnService.optedIn(this))HomeReturnService.pause(this,30000L);
+        try {
+            startActivityForResult(new Intent(Settings.ACTION_HOME_SETTINGS),44);
+        } catch(android.content.ActivityNotFoundException | SecurityException unavailable) {
+            showHomeAdbHelp();
+        }
+    }
+    private void showHomeOptions() {
+        new AlertDialog.Builder(this).setTitle("Options de l’accueil")
+            .setItems(new String[]{"Retour Maison facultatif","Configuration ADB"},(d,w)->{
+                if(w==0)showHomeReturnOptions();else showHomeAdbHelp();
+            }).setNegativeButton("Fermer",null).show();
+    }
+    private void showHomeReturnOptions() {
+        boolean enabled=HomeReturnService.optedIn(this);
+        String status=enabled?(HomeReturnService.paused(this)?"En pause":HomeReturnService.active()?"Activé":"Autorisation Android requise"):"Désactivé";
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this)
+            .setTitle("Retour Maison · "+status)
+            .setMessage("Option de secours facultative si Maison ouvre le lanceur Google TV ou Android TV. En arrière-plan, elle reçoit uniquement les changements de fenêtre de ces deux lanceurs Google et ouvre GlassTV. Elle ne lit pas le contenu de l’écran, ne capture pas les touches, ne conserve ni n’envoie de données. Le retour peut être visible et dépend du firmware. Vous pouvez la désactiver ou la mettre en pause à tout moment.")
+            .setNegativeButton("Fermer",null)
+            .setPositiveButton(enabled?"Désactiver":"Activer et ouvrir Accessibilité",(d,w)->{
+                if(enabled){HomeReturnService.disable(this);Toast.makeText(this,"Retour Maison désactivé",Toast.LENGTH_SHORT).show();}
+                else{HomeReturnService.enable(this);openHomeReturnSettings();}
+            });
+        if(enabled)dialog.setNeutralButton(HomeReturnService.active()?"Pause 5 min":"Accessibilité",(d,w)->{
+            if(HomeReturnService.active()){HomeReturnService.pause(this,5*60*1000L);Toast.makeText(this,"Accueil Android disponible pendant 5 min",Toast.LENGTH_LONG).show();}
+            else openHomeReturnSettings();
+        });
+        dialog.show();
+    }
+    private void openHomeReturnSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        }catch(android.content.ActivityNotFoundException | SecurityException unavailable){
+            HomeReturnService.disable(this);
+            Toast.makeText(this,"Paramètres Accessibilité indisponibles sur ce boîtier",Toast.LENGTH_LONG).show();
+        }
+    }
+    private void showHomeAdbHelp() {
+        new AlertDialog.Builder(this).setTitle("Accueil sur Android TV")
+            .setMessage("Accueil détecté : "+homeDescription()+"\n\n"
+                +"Sur un ordinateur connecté au boîtier par ADB, la commande Android suivante choisit GlassTV comme accueil sans couper l’accueil système :\n"
+                +"adb shell cmd package set-home-activity --user current "+getPackageName()+"/.MainActivity\n\n"
+                +"Vérification :\nadb shell cmd package resolve-activity --brief --user current -a android.intent.action.MAIN -c android.intent.category.HOME\n\n"
+                +"Si GlassTV est résolu mais que Maison ouvre encore Android TV, le firmware redirige probablement la touche : le rôle HOME ne permet pas de forcer ce raccourci. Ne désactivez pas l’accueil système.")
+            .setPositiveButton("Compris",null).show();
+    }
+    private void showHomeStatus() {
+        boolean actual=isDefaultHome();
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this)
+            .setTitle(actual?"GlassTV : accueil Android":"Accueil à configurer")
+            .setMessage("Accueil détecté : "+homeDescription()+"\n\n"+(actual
+                ?"Android résout bien GlassTV. Testez Maison depuis une autre application. Si cette touche ouvre encore Android TV, la redirection vient probablement du firmware."
+                :"GlassTV n’est pas encore l’accueil résolu. Ouvrez les paramètres d’accueil et sélectionnez GlassTV. Si votre boîtier ne propose pas cette option, utilisez l’aide ADB."))
+            .setNeutralButton("Options",(d,w)->showHomeOptions())
+            .setPositiveButton("Réglages accueil",(d,w)->openHomeSettings())
+            .setNegativeButton("Fermer",null);
+        dialog.show();
+    }
     private void requestHome() {
+        if(isDefaultHome()){showHomeStatus();return;}
         try {
             if(android.os.Build.VERSION.SDK_INT>=29) {
                 android.app.role.RoleManager roles=getSystemService(android.app.role.RoleManager.class);
-                if(roles!=null && roles.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)) {
-                    if(roles.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
-                        new AlertDialog.Builder(this).setTitle("Accueil enregistré")
-                            .setMessage("Android a bien enregistré GlassTV comme accueil. Si la touche Maison ouvre encore Android TV, le firmware ou le comportement de la télécommande impose ce lancement. Un remappage global de Maison peut être nécessaire.")
-                            .setPositiveButton("Compris",null).show();return;
-                    }
+                if(roles!=null&&roles.isRoleAvailable(android.app.role.RoleManager.ROLE_HOME)
+                        &&!roles.isRoleHeld(android.app.role.RoleManager.ROLE_HOME)) {
                     startActivityForResult(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_HOME),41);return;
                 }
             }
-            startActivity(new Intent(Settings.ACTION_HOME_SETTINGS));
         } catch(android.content.ActivityNotFoundException | SecurityException ex) {
-            new AlertDialog.Builder(this).setTitle("Bouton Maison")
-                .setMessage("Ce firmware ne propose pas le choix de l’accueil ici. Un remappage du bouton Maison ou une configuration ADB peut être nécessaire. Gardez l’accueil système actif tant que GlassTV n’est pas configuré.")
-                .setPositiveButton("Compris",null).show();
+            // Fall through to the system home settings if the TV vetoes the role request.
         }
+        // Even when the role reports success, the actual system resolution may still be stock.
+        showHomeStatus();
     }
     private void remoteSettings() {
         final String[] keys={"menu_single","menu_double","menu_hold"};

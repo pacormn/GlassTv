@@ -2,9 +2,15 @@
 
 ## Installer sur la TV
 
-### [⬇ Télécharger GlassTV 0.5.15.apk — préversion AirPlay](https://github.com/pacormn/GlassTv/releases/download/v0.5.15/GlassTV-0.5.15.apk)
+### [⬇ Télécharger la dernière préversion GlassTV](https://github.com/pacormn/GlassTv/releases)
 
 Lien direct à ouvrir avec le navigateur de la TV ou Downloader. [Voir la préversion 0.5.15](https://github.com/pacormn/GlassTv/releases/tag/v0.5.15). Installer par-dessus la version précédente sans désinstaller.
+
+## Correctif accueil et HTTPS 0.5.19
+
+L’état « Accueil » utilise désormais le composant réellement choisi par Android. Après installation, ouvrir **Centre de contrôle → Accueil**, choisir GlassTV dans les réglages système, puis tester Maison depuis une autre application. La procédure ADB réversible est décrite plus bas ; le lanceur Android d’origine reste disponible. Si le firmware force encore son lanceur, **Accueil → Options → Retour Maison facultatif** propose un retour automatique vers GlassTV. L’utilisateur doit accepter la description puis activer le service dans Accessibilité. Il ne consulte ni contenu d’écran ni touches et ne transmet aucune donnée ; il peut être désactivé ou mis en pause cinq minutes. Fonction dépendante du firmware.
+
+Pour les vidéos hébergées par Apple, la [racine Apple Inc. Root officielle](https://www.apple.com/certificateauthority/) est intégrée à GlassTV uniquement pour `sylvan.apple.com` (SHA-256 B0B1730ECBC7FF4505142C49F1295E6EDA6BCAED7E2C68C5BE91B5A11001F024, valable jusqu’au 9 février 2035). La validation TLS et du nom d’hôte reste obligatoire, aucun certificat non fiable n’est accepté et aucune requête ne bascule vers HTTP. La lecture réelle des villes reste à vérifier sur la Xiaomi ; si l’erreur persiste vérifier la date et l’heure automatiques de la box.
 
 ## Correctif vidéo 0.5.18
 
@@ -60,7 +66,15 @@ Attribution TMDB dans le centre de contrôle : « This product uses the TMDB API
 
 Le centre de contrôle conserve le focus jusqu'au dernier bouton. Les gestes Menu restent disponibles pour les télécommandes qui transmettent cette touche.
 
-« Définir comme accueil » utilise le rôle Android HOME. Le firmware Xiaomi peut continuer à ouvrir Android TV avec Maison. Un remappage global distinct peut être nécessaire ; GlassTV ne désactive pas le launcher système.
+« Accueil » affiche l’application effectivement résolue par Android pour HOME, et permet de demander le rôle ou d’ouvrir les paramètres d’accueil. Sur certains boîtiers Xiaomi, le rôle seul ne suffit pas. Si GlassTV n’est pas résolu, un ordinateur connecté au boîtier par ADB peut utiliser :
+
+```sh
+adb shell cmd package resolve-activity --brief --user current -a android.intent.action.MAIN -c android.intent.category.HOME
+adb shell cmd package set-home-activity --user current com.glasstv.launcher/.MainActivity
+adb shell cmd package resolve-activity --brief --user current -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+Notez le composant d’origine indiqué par la première commande pour pouvoir le restaurer avec `set-home-activity`. Testez ensuite la touche Maison depuis une autre application, puis après un redémarrage. Si Android résout GlassTV mais que Maison ouvre encore Android TV, le raccourci du firmware peut imposer le lanceur du constructeur. GlassTV ne désactive pas le launcher système et ne peut pas garantir l’interception globale de Maison.
 
 ## Mises à jour
 

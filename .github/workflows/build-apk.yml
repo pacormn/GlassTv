@@ -63,7 +63,7 @@ jobs:
       - name: Verify APK signature and Android compatibility
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.18.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.19.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/*.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/*.apk | tee dist/apk-info.txt
           grep -q "sdkVersion:'28'" dist/apk-info.txt
@@ -121,7 +121,7 @@ jobs:
           script: |
             adb shell wm size 1920x1080
             adb shell wm density 320
-            adb install dist/GlassTV-0.5.18.apk
+            adb install dist/GlassTV-0.5.19.apk
             cat /tmp/glasstv-playback.mp4 | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p files; cat > files/playback-test.mp4"'
             printf '<map><string name="saver_video">file:///data/user/0/com.glasstv.launcher/files/playback-test.mp4</string></map>' | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p shared_prefs; cat > shared_prefs/appearance.xml"'
             adb shell am start -W -n com.glasstv.launcher/.MainActivity
@@ -203,6 +203,14 @@ jobs:
             python3 .github/scripts/test-homepod-controls.py
             adb exec-out screencap -p > screenshots/homepod-volumes.png
             adb shell input keyevent 4
+            # Verify the system HOME resolver and remote Home event, without disabling any launcher.
+            adb shell cmd package set-home-activity --user current com.glasstv.launcher/.MainActivity
+            adb shell cmd package resolve-activity --brief --user current -a android.intent.action.MAIN -c android.intent.category.HOME | tee screenshots/home-resolution.txt
+            grep -q 'com.glasstv.launcher/.MainActivity' screenshots/home-resolution.txt
+            adb shell am start -a android.settings.SETTINGS
+            adb shell input keyevent KEYCODE_HOME
+            for attempt in $(seq 1 10); do if adb shell dumpsys activity activities | grep -qE 'mResumedActivity.*com.glasstv.launcher'; then break; fi; sleep 1; done
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity.*com.glasstv.launcher'
             adb logcat -d -b crash > screenshots/crash.txt
             test ! -s screenshots/crash.txt
       - uses: actions/upload-artifact@v4
@@ -226,8 +234,10 @@ jobs:
           path: dist
       - name: Publish installable preview APK
         run: |
-          if gh release view v0.5.18 >/dev/null 2>&1; then exit 0; fi
+          if gh release view v0.5.19 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Vérification de l’accueil Android : GlassTV distingue le rôle HOME du composant effectivement résolu, avec accès aux réglages d’accueil et aide ADB. Option Retour Maison facultative, activable dans Accessibilité, si le firmware force le lanceur Google ; désactivée par défaut.
+          Certificat Apple : racine officielle Apple Inc. ajoutée uniquement pour sylvan.apple.com, vérification normale TLS et nom d’hôte conservés ; aucune bascule HTTP.
           Économiseur : les 29 vidéos des villes et les 21 vidéos Océan Apple utilisent désormais les variantes SDR HEVC 1080p, avec repli automatique sur leurs sources H.264 d'origine.
           Libère le décodeur précédent lors des transitions Apple villes/océan, conserve l'image pendant le chargement et permet de quitter un chargement en cours avec les flèches.
           Les autres collections conservent leurs sources d'origine. Lecture sur Xiaomi à confirmer.
@@ -240,6 +250,6 @@ jobs:
           Les applications interdisant la capture ne peuvent pas être diffusées. La synchronisation globale de la TV et la coupure du son HDMI ne sont pas garanties.
           Installer par-dessus GlassTV avec la même signature permanente. Réception AirPlay existante conservée.
           NOTES
-          gh release create v0.5.18 dist/GlassTV-0.5.18.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.18 — Correctif vidéos aériennes" --notes-file notes.md --prerelease
+          gh release create v0.5.19 dist/GlassTV-0.5.19.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.19 — Accueil Android TV et certificat Apple" --notes-file notes.md --prerelease
 
 

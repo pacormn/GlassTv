@@ -435,7 +435,8 @@ final class AerialPlayer {
   while (current != null && seen.add(current)) {
    if (current instanceof java.security.cert.CertificateException ||
        current instanceof javax.net.ssl.SSLPeerUnverifiedException) {
-    cause = "Certificat HTTPS refusé (" + current.getClass().getSimpleName() + ")";
+    cause = "Certificat HTTPS refusé (" + current.getClass().getSimpleName() + "). Vérifiez la date/heure automatique de la TV.";
+    Log.w("GLASSTV_AERIAL", "TLS validation failed for " + Uri.parse(url).getHost(), current);
     break;
    }
    if (current instanceof javax.net.ssl.SSLException) cause = "Échec HTTPS (" + current.getClass().getSimpleName() + ")";
