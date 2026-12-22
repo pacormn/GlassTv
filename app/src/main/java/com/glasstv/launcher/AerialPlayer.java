@@ -28,7 +28,13 @@ final class AerialPlayer {
  private static final long CAPTION_FADE_MS = 700;
  private static final long FADE_MS=2400;
  private static SimpleCache cache;
- private static class Clip {final String name,url;Clip(String n,String u){name=n;url=u;}}
+ static final class Clip {
+  final String name,url,fallback;
+  Clip(String n,String u){this(n,u,null);}
+  Clip(String n,String u,String f){name=n;url=u;fallback=f;}
+  String source(int attempt){return attempt==0?url:fallback;}
+  boolean canRetry(int attempt){return attempt==0&&fallback!=null;}
+ }
  private static class Category {final String name;final Clip[] clips;Category(String n,Clip... c){name=n;clips=c;}}
  private final Activity activity; private final FrameLayout host;
  private final Handler handler=new Handler(Looper.getMainLooper());
@@ -42,7 +48,8 @@ final class AerialPlayer {
  private volatile CacheWriter prefetchWriter;
  private ExoPlayer outgoingPlayer;
  private TextureView outgoingVideo;
- private int category,clip,playingCategory,playingClip,generation;
+ private int category,clip,playingCategory,playingClip;
+ private volatile int generation;
  private boolean collectionFailed;
  private boolean busy,hasFrame; private float videoRatio=16f/9f,downX,downY;
  private final Runnable hideCaption = () -> {
@@ -57,7 +64,7 @@ final class AerialPlayer {
  boolean visible(){return overlay!=null;}
  void start(String source){
   if(visible())return;
-  categories.clear();failed.clear();category=clip=0;busy=false;hasFrame=false;
+  categories.clear();failed.clear();category=clip=playingCategory=playingClip=0;busy=false;hasFrame=false;
   if(source.startsWith("https://")||source.startsWith("http://")){
    addBuiltInCollections();
    addAppleCollections();
@@ -223,63 +230,65 @@ final class AerialPlayer {
    new Clip("The Ganges · ANN0110","https://sylvan.apple.com/itunes-assets/Aerials116/v4/e6/1a/ca/e61acac6-1c10-41a6-b796-7dc03fbc4517/ann0110_flamecomp_v0002.00896432__SDR_2K_AVC.mov"),
    new Clip("Himalayan Peaks · ANN0120","https://sylvan.apple.com/itunes-assets/Aerials116/v4/e6/1a/ca/e61acac6-1c10-41a6-b796-7dc03fbc4517/ann0120_flamecomp_v0011.00400416__SDR_2K_AVC.mov"),
    new Clip("Tea Gardens Mist · ANN0130","https://sylvan.apple.com/itunes-assets/Aerials116/v4/e6/1a/ca/e61acac6-1c10-41a6-b796-7dc03fbc4517/ann0130_flamecomp_v0002.00193199__SDR_2K_AVC.mov")));
+  // City and sea assets: exact 1080p SDR HEVC URLs from the tvOS catalog,
+  // with the matching original H.264 version as a playback fallback.
   categories.add(new Category("Villes · Dubai",
-   new Clip("Dubai · DB_D002_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D002_C003_PSNK_v04_SDR_PS_20180914_SDR_2K_AVC.mov"),
-   new Clip("Dubai · DB_D001_C005","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D001_C005_COMP_PSNK_v12_SDR_PS_20180912_SDR_2K_AVC.mov"),
-   new Clip("Dubai · DB_D008_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D008_C010_PSNK_v21_SDR_PS_20180914_F0F16157_SDR_2K_AVC.mov"),
-   new Clip("Dubai · DB_D011_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D011_C010_PSNK_DENOISE_v19_SDR_PS_20180914_SDR_2K_AVC.mov"),
-   new Clip("Dubai · DB_D001_C001","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D001_C001_PSNK_v06_SDR_PS_20180824_SDR_2K_AVC.mov")));
+   new Clip("Dubai · DB_D002_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_DB_D002_C003_PSNK_v04_SDR_PS_20180914_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D002_C003_PSNK_v04_SDR_PS_20180914_SDR_2K_AVC.mov"),
+   new Clip("Dubai · DB_D001_C005","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_DB_D001_C005_COMP_PSNK_v12_SDR_PS_20180912_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D001_C005_COMP_PSNK_v12_SDR_PS_20180912_SDR_2K_AVC.mov"),
+   new Clip("Dubai · DB_D008_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_DB_D008_C010_PSNK_v21_SDR_PS_20180914_F0F16157_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D008_C010_PSNK_v21_SDR_PS_20180914_F0F16157_SDR_2K_AVC.mov"),
+   new Clip("Dubai · DB_D011_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_DB_D011_C010_PSNK_DENOISE_v19_SDR_PS_20180914_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D011_C010_PSNK_DENOISE_v19_SDR_PS_20180914_SDR_2K_AVC.mov"),
+   new Clip("Dubai · DB_D001_C001","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_DB_D001_C001_PSNK_v06_SDR_PS_20180824_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_DB_D001_C001_PSNK_v06_SDR_PS_20180824_SDR_2K_AVC.mov")));
   categories.add(new Category("Villes · Hong Kong",
-   new Clip("Hong Kong · HK_H004_C013","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C013_t9_6M_HB_tag0.mov"),
-   new Clip("Hong Kong · HK_H004_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C010_PSNK_v08_SDR_PS_20181009_SDR_2K_AVC.mov"),
-   new Clip("Hong Kong · HK_B005_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_B005_C011_PSNK_v16_SDR_PS_20180914_SDR_2K_AVC.mov"),
-   new Clip("Hong Kong · HK_H004_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C008_PSNK_v19_SDR_PS_20180914_SDR_2K_AVC.mov")));
+   new Clip("Hong Kong · HK_H004_C013","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/HK_H004_C013_2K_SDR_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C013_t9_6M_HB_tag0.mov"),
+   new Clip("Hong Kong · HK_H004_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_HK_H004_C010_PSNK_v08_SDR_PS_20181009_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C010_PSNK_v08_SDR_PS_20181009_SDR_2K_AVC.mov"),
+   new Clip("Hong Kong · HK_B005_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_HK_B005_C011_PSNK_v16_SDR_PS_20180914_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_B005_C011_PSNK_v16_SDR_PS_20180914_SDR_2K_AVC.mov"),
+   new Clip("Hong Kong · HK_H004_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_HK_H004_C008_PSNK_v19_SDR_PS_20180914_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_HK_H004_C008_PSNK_v19_SDR_PS_20180914_SDR_2K_AVC.mov")));
   categories.add(new Category("Villes · San Francisco",
-   new Clip("San Francisco · A007_C017","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A007_C017_01156B_v02_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A015_C018","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A015_C018_0128ZS_v03_SDR_PS_FINAL_20180709__SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A013_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_1223LV_FLARE_v21_SDR_PS_FINAL_20180709_F0F5700_SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A013_C012","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A013_C012_0122D6_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A012_C014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A012_C014_1223PT_v53_SDR_PS_FINAL_20180709_F0F8700_SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A006_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A006_C003_1219EE_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
-   new Clip("San Francisco · A008_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A008_C007_011550_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov")));
+   new Clip("San Francisco · A007_C017","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A007_C017_01156B_v02_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A007_C017_01156B_v02_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A015_C018","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A015_C018_0128ZS_v03_SDR_PS_FINAL_20180709__SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A015_C018_0128ZS_v03_SDR_PS_FINAL_20180709__SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A013_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_1223LV_FLARE_v21_SDR_PS_FINAL_20180709_F0F5700_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_1223LV_FLARE_v21_SDR_PS_FINAL_20180709_F0F5700_SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A013_C012","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A013_C012_0122D6_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A013_C012_0122D6_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A012_C014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A012_C014_1223PT_v53_SDR_PS_FINAL_20180709_F0F8700_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A012_C014_1223PT_v53_SDR_PS_FINAL_20180709_F0F8700_SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A006_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A006_C003_1219EE_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A006_C003_1219EE_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
+   new Clip("San Francisco · A008_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_A008_C007_011550_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_A008_C007_011550_CC_v01_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov")));
   categories.add(new Category("Villes · Los Angeles",
-   new Clip("Los Angeles · LA_A005_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A005_C009_PSNK_ALT_v09_SDR_PS_201809134_SDR_2K_AVC.mov"),
-   new Clip("Los Angeles · LA_A009_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A009_C009_PSNK_v02_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
-   new Clip("Los Angeles · LA_A006_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A006_C008_PSNK_ALL_LOGOS_v10_SDR_PS_FINAL_20180801_SDR_2K_AVC.mov"),
-   new Clip("Los Angeles · LA_A006_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A006_C004_v01_SDR_FINAL_PS_20180730_SDR_2K_AVC.mov"),
-   new Clip("Los Angeles · LA_A011_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A011_C003_DGRN_LNFIX_STAB_v57_SDR_PS_20181002_SDR_2K_AVC.mov")));
+   new Clip("Los Angeles · LA_A005_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_LA_A005_C009_PSNK_ALT_v09_SDR_PS_201809134_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A005_C009_PSNK_ALT_v09_SDR_PS_201809134_SDR_2K_AVC.mov"),
+   new Clip("Los Angeles · LA_A009_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_LA_A009_C009_PSNK_v02_SDR_PS_FINAL_20180709_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A009_C009_PSNK_v02_SDR_PS_FINAL_20180709_SDR_2K_AVC.mov"),
+   new Clip("Los Angeles · LA_A006_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_LA_A006_C008_PSNK_ALL_LOGOS_v10_SDR_PS_FINAL_20180801_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A006_C008_PSNK_ALL_LOGOS_v10_SDR_PS_FINAL_20180801_SDR_2K_AVC.mov"),
+   new Clip("Los Angeles · LA_A006_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_LA_A006_C004_v01_SDR_FINAL_PS_20180730_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A006_C004_v01_SDR_FINAL_PS_20180730_SDR_2K_AVC.mov"),
+   new Clip("Los Angeles · LA_A011_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_LA_A011_C003_DGRN_LNFIX_STAB_v57_SDR_PS_20181002_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_LA_A011_C003_DGRN_LNFIX_STAB_v57_SDR_PS_20181002_SDR_2K_AVC.mov")));
   categories.add(new Category("Villes · New York",
-   new Clip("New York · N008_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N008_C009_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("New York · N013_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N013_C004_PS_v01_SDR_PS_20180925_F1970F7193_SDR_2K_AVC.mov"),
-   new Clip("New York · N008_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N008_C003_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("New York · N003_C006","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N003_C006_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov")));
+   new Clip("New York · N008_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_N008_C009_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N008_C009_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("New York · N013_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_N013_C004_PS_v01_SDR_PS_20180925_F1970F7193_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N013_C004_PS_v01_SDR_PS_20180925_F1970F7193_SDR_2K_AVC.mov"),
+   new Clip("New York · N008_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_N008_C003_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N008_C003_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("New York · N003_C006","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_N003_C006_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_N003_C006_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov")));
   categories.add(new Category("Villes · London",
-   new Clip("London · L010_C006","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L010_C006_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("London · L004_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L004_C011_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("London · L007_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L007_C007_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
-   new Clip("London · L012_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L012_c002_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov")));
+   new Clip("London · L010_C006","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_L010_C006_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L010_C006_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("London · L004_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_L004_C011_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L004_C011_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("London · L007_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_L007_C007_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L007_C007_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov"),
+   new Clip("London · L012_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/comp_L012_c002_PS_v01_SDR_PS_20180925_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/comp_L012_c002_PS_v01_SDR_PS_20180925_SDR_2K_AVC.mov")));
   categories.add(new Category("Océan Apple",
-   new Clip("Tahiti Waves · TH_803_A001_8","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_TH_803_A001_8_SDR_20191031_SDR_2K_AVC.mov"),
-   new Clip("California Dolphins · B002_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/DL_B002_C011_SDR_20191122_SDR_2K_AVC.mov"),
-   new Clip("Barracuda · BO_A018_C029","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A018_C029_SDR_20190812_SDR_2K_AVC.mov"),
-   new Clip("Gray Reef Sharks · U009_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/FK_U009_C004_SDR_20191220_SDR_2K_AVC.mov"),
-   new Clip("Jacks · A014_C023","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A014_C023_SDR_20190717_F240F3709_SDR_2K_AVC.mov"),
-   new Clip("Sea Stars · A012_C031","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A012_C031_SDR_20190726_SDR_2K_AVC.mov"),
-   new Clip("Cownose Rays · A006_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/MEX_A006_C008_SDR_20190923_SDR_2K_AVC.mov"),
-   new Clip("Kelp · KP_A010_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/KP_A010_C002_SDR_20190717_SDR_2K_AVC.mov"),
-   new Clip("Bumpheads · BO_A014_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A014_C008_SDR_20190719_SDR_2K_AVC.mov"),
-   new Clip("Red Sea Coral · A008_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/RS_A008_C010_SDR_20191218_SDR_2K_AVC.mov"),
-   new Clip("Seals · SE_A016_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/SE_A016_C009_SDR_20190717_SDR_2K_AVC.mov"),
-   new Clip("Tahiti Waves · TH_804_A001_8","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_TH_804_A001_8_SDR_20191031_SDR_2K_AVC.mov"),
-   new Clip("Palau Jellies · PA_A001_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A001_C007_SDR_20190717_SDR_2K_AVC.mov"),
-   new Clip("Alaskan Jellies · A004_C012","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/AK_A004_C012_SDR_20191217_SDR_2K_AVC.mov"),
-   new Clip("Alaskan Jellies · A003_C014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_AK_A003_C014_SDR_20191113_SDR_2K_AVC.mov"),
-   new Clip("Costa Rica Dolphins · A009_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/CR_A009_C007_SDR_20191113_SDR_2K_AVC.mov"),
-   new Clip("Humpback Whale · D004_L014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_WH_D004_L014_SDR_20191031_SDR_2K_AVC.mov"),
-   new Clip("Palau Jellies · PA_A002_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A002_C009_SDR_20190730_ALT01_SDR_2K_AVC.mov"),
-   new Clip("California Kelp Forest · A016_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_CA_A016_C002_SDR_20191114_SDR_2K_AVC.mov"),
-   new Clip("Palau Jellies · PA_A010_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A010_C007_SDR_20190717_SDR_2K_AVC.mov"),
-   new Clip("Palau Coral · PA_A004_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A004_C003_SDR_20190719_SDR_2K_AVC.mov")));
+   new Clip("Tahiti Waves · TH_803_A001_8","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/g201_TH_803_A001_8_SDR_20191031_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_TH_803_A001_8_SDR_20191031_SDR_2K_AVC.mov"),
+   new Clip("California Dolphins · B002_C011","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/DL_B002_C011_SDR_20191122_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/DL_B002_C011_SDR_20191122_SDR_2K_AVC.mov"),
+   new Clip("Barracuda · BO_A018_C029","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/BO_A018_C029_SDR_20190812_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A018_C029_SDR_20190812_SDR_2K_AVC.mov"),
+   new Clip("Gray Reef Sharks · U009_C004","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/FK_U009_C004_SDR_20191220_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/FK_U009_C004_SDR_20191220_SDR_2K_AVC.mov"),
+   new Clip("Jacks · A014_C023","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/BO_A014_C023_SDR_20190717_F240F3709_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A014_C023_SDR_20190717_F240F3709_SDR_2K_AVC.mov"),
+   new Clip("Sea Stars · A012_C031","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/BO_A012_C031_SDR_20190726_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A012_C031_SDR_20190726_SDR_2K_AVC.mov"),
+   new Clip("Cownose Rays · A006_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/MEX_A006_C008_SDR_20190923_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/MEX_A006_C008_SDR_20190923_SDR_2K_AVC.mov"),
+   new Clip("Kelp · KP_A010_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/KP_A010_C002_SDR_20190717_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/KP_A010_C002_SDR_20190717_SDR_2K_AVC.mov"),
+   new Clip("Bumpheads · BO_A014_C008","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/BO_A014_C008_SDR_20190719_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/BO_A014_C008_SDR_20190719_SDR_2K_AVC.mov"),
+   new Clip("Red Sea Coral · A008_C010","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/RS_A008_C010_SDR_20191218_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/RS_A008_C010_SDR_20191218_SDR_2K_AVC.mov"),
+   new Clip("Seals · SE_A016_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/SE_A016_C009_SDR_20190717_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/SE_A016_C009_SDR_20190717_SDR_2K_AVC.mov"),
+   new Clip("Tahiti Waves · TH_804_A001_8","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/g201_TH_804_A001_8_SDR_20191031_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_TH_804_A001_8_SDR_20191031_SDR_2K_AVC.mov"),
+   new Clip("Palau Jellies · PA_A001_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/PA_A001_C007_SDR_20190717_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A001_C007_SDR_20190717_SDR_2K_AVC.mov"),
+   new Clip("Alaskan Jellies · A004_C012","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/AK_A004_C012_SDR_20191217_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/AK_A004_C012_SDR_20191217_SDR_2K_AVC.mov"),
+   new Clip("Alaskan Jellies · A003_C014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/g201_AK_A003_C014_SDR_20191113_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_AK_A003_C014_SDR_20191113_SDR_2K_AVC.mov"),
+   new Clip("Costa Rica Dolphins · A009_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/CR_A009_C007_SDR_20191113_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/CR_A009_C007_SDR_20191113_SDR_2K_AVC.mov"),
+   new Clip("Humpback Whale · D004_L014","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/g201_WH_D004_L014_SDR_20191031_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_WH_D004_L014_SDR_20191031_SDR_2K_AVC.mov"),
+   new Clip("Palau Jellies · PA_A002_C009","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/PA_A002_C009_SDR_20190730_ALT01_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A002_C009_SDR_20190730_ALT01_SDR_2K_AVC.mov"),
+   new Clip("California Kelp Forest · A016_C002","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/g201_CA_A016_C002_SDR_20191114_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/g201_CA_A016_C002_SDR_20191114_SDR_2K_AVC.mov"),
+   new Clip("Palau Jellies · PA_A010_C007","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/PA_A010_C007_SDR_20190717_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A010_C007_SDR_20190717_SDR_2K_AVC.mov"),
+   new Clip("Palau Coral · PA_A004_C003","https://sylvan.apple.com/itunes-assets/Aerials116/v4/5f/8d/d7/5f8dd7a6-37aa-cf2f-8b06-931ea6a4054f/PA_A004_C003_SDR_20190719_SDR_2K_HEVC.mov","https://sylvan.apple.com/itunes-assets/Aerials116/v4/97/e9/06/97e90616-1227-c670-6118-bd5ae991b43b/PA_A004_C003_SDR_20190719_SDR_2K_AVC.mov")));
  }
 
  private int dp(int value) {
@@ -314,23 +323,33 @@ final class AerialPlayer {
   Log.i("GLASSTV_AERIAL","NAV horizontal="+horizontal+" vertical="+vertical);
   if(vertical!=0){category=Math.floorMod(category+vertical,categories.size());clip=0;}else clip=Math.floorMod(clip+horizontal,categories.get(category).clips.length);
   handler.removeCallbacks(loadSelection);
+  // Do not trap the remote in a slow or unavailable city/sea request.
+  if(busy&&!hasFrame&&categories.get(playingCategory).clips[playingClip].fallback!=null
+      &&(category!=playingCategory||clip!=playingClip))discardAttempt();
   if(!busy)handler.postDelayed(loadSelection,200);
  }
  private void crop(){if(video==null||video.getWidth()==0||video.getHeight()==0)return;float ratio=(float)video.getWidth()/video.getHeight();Matrix m=new Matrix();m.setScale(Math.max(1,videoRatio/ratio),Math.max(1,ratio/videoRatio),video.getWidth()/2f,video.getHeight()/2f);video.setTransform(m);}
- private void play(){
+ private void play(){play(0);}
+ private void play(int attempt){
   if(!visible())return;
   collectionFailed=false;
   cancelTimeout();
   if(prefetchWriter!=null)prefetchWriter.cancel();
   generation++;
+  final Clip selected=categories.get(category).clips[clip];
+  // Some TV boxes cannot run two high-bitrate hardware decoders at once.
+  // Keep the existing frame during Apple city/sea loads, but free its decoder.
+  if(player!=null&&(selected.fallback!=null||categories.get(playingCategory).clips[playingClip].fallback!=null))freezeOutgoingFrame();
   outgoingPlayer = player;
   outgoingVideo = video;
   video = new TextureView(activity);
   video.setAlpha(0f);
-  overlay.addView(video, 1, new FrameLayout.LayoutParams(-1, -1));
+  overlay.addView(video, outgoingVideo==null?0:1, new FrameLayout.LayoutParams(-1, -1));
   video.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->crop());
   busy=true;hasFrame=false;playingCategory=category;playingClip=clip;
-  final int token=generation;final Clip selected=categories.get(category).clips[clip];
+  final int token=generation;
+  final String source=selected.source(attempt);
+  Log.i("GLASSTV_AERIAL","SOURCE_ATTEMPT category="+playingCategory+" clip="+playingClip+" attempt="+attempt);
   clearCaption();
   if (outgoingPlayer == null) showStatus("Chargement…");
   else status.setVisibility(View.GONE);
@@ -342,32 +361,67 @@ final class AerialPlayer {
    @Override public void onVideoSizeChanged(VideoSize size){if(token==generation&&size.height>0){videoRatio=(float)size.width*size.pixelWidthHeightRatio/size.height;crop();}}
    @Override public void onRenderedFirstFrame(){
     if(token!=generation||hasFrame)return;hasFrame=true;cancelTimeout();
-    Log.i("GLASSTV_AERIAL","FIRST_FRAME category="+playingCategory+" clip="+playingClip+" remote="+selected.url.startsWith("https://"));
+    Log.i("GLASSTV_AERIAL","FIRST_FRAME category="+playingCategory+" clip="+playingClip+" remote="+source.startsWith("https://"));
     showCaption(categories.get(playingCategory).name, selected.name);
-    video.animate().alpha(1).setDuration(FADE_MS).setInterpolator(new AccelerateDecelerateInterpolator()).withEndAction(()->{
+    final View fadeLayer;
+    if(snapshot!=null){video.setAlpha(1f);fadeLayer=cover;}
+    else fadeLayer=video;
+    fadeLayer.animate().alpha(snapshot!=null?0f:1f).setDuration(FADE_MS).setInterpolator(new AccelerateDecelerateInterpolator()).withEndAction(()->{
      if(token!=generation)return;
      releaseOutgoing();
+     clearFrozenFrame();
      busy=false;
      prefetchNeighbours();
      Log.i("GLASSTV_AERIAL","TRANSITION_DONE category="+playingCategory+" clip="+playingClip);
      if(category!=playingCategory||clip!=playingClip)handler.post(loadSelection);
     }).start();
    }
-   @Override public void onPlayerError(PlaybackException error){if(token==generation){Log.w("GLASSTV_AERIAL",error.getErrorCodeName());failure(connectionDiagnostic(error, selected.url));}}
+   @Override public void onPlayerError(PlaybackException error){if(token==generation){Log.w("GLASSTV_AERIAL",error.getErrorCodeName());failure(connectionDiagnostic(error, source),attempt);}}
    @Override public void onPlaybackStateChanged(int state){if(state==Player.STATE_ENDED&&token==generation&&!busy)navigate(1,0);}
   });
-  player.setMediaItem(MediaItem.fromUri(Uri.parse(selected.url)));player.prepare();player.play();
-  timeout=()->{if(token==generation)failure("Première image non reçue après 22 s · "+Uri.parse(selected.url).getHost());};handler.postDelayed(timeout,22000);
+  player.setMediaItem(MediaItem.fromUri(Uri.parse(source)));player.prepare();player.play();
+  timeout=()->{if(token==generation)failure("Première image non reçue après 22 s · "+Uri.parse(source).getHost(),attempt);};handler.postDelayed(timeout,22000);
  }
- private void failure(String reason){
-  failed.add(categories.get(playingCategory).clips[playingClip].url);
+ private void freezeOutgoingFrame(){
+  if(snapshot==null&&video!=null&&video.isAvailable()&&video.getWidth()>0&&video.getHeight()>0){
+   try {
+    int width=Math.min(video.getWidth(),1280);
+    int height=Math.max(1,Math.round((float)video.getHeight()*width/video.getWidth()));
+    snapshot=video.getBitmap(width,height);
+    if(snapshot!=null){cover.setImageBitmap(snapshot);cover.setAlpha(1f);cover.setVisibility(View.VISIBLE);}
+   }catch(RuntimeException e){Log.w("GLASSTV_AERIAL","Snapshot unavailable",e);}
+  }
+  player.clearVideoSurface();player.release();player=null;
+  if(video!=null)overlay.removeView(video);
+  video=null;
+ }
+ private void clearFrozenFrame(){
+  if(cover!=null){cover.animate().withEndAction(null).cancel();cover.setImageDrawable(null);cover.setAlpha(1f);}
+  if(snapshot!=null){snapshot.recycle();snapshot=null;}
+ }
+ private void discardAttempt(){
   cancelTimeout();generation++;
+  if(snapshot!=null){cover.animate().withEndAction(null).cancel();cover.setAlpha(1f);}
   video.animate().withEndAction(null).cancel();
   if(player!=null){player.clearVideoSurface();player.release();}
   overlay.removeView(video);
   player=outgoingPlayer;video=outgoingVideo;outgoingPlayer=null;outgoingVideo=null;
-  busy=false;
+  busy=false;hasFrame=false;
+ }
+ private void failure(String reason,int attempt){
+  final Clip selected=categories.get(playingCategory).clips[playingClip];
+  discardAttempt();
   if(category!=playingCategory||clip!=playingClip){handler.post(loadSelection);return;}
+  if(selected.canRetry(attempt)){
+   Log.w("GLASSTV_AERIAL","SOURCE_FALLBACK category="+category+" clip="+clip+" "+reason);
+   final int retryToken=generation;
+   final int retryCategory=category, retryClip=clip;
+   handler.post(()->{
+    if(visible()&&!busy&&retryToken==generation&&category==retryCategory&&clip==retryClip)play(attempt+1);
+   });
+   return;
+  }
+  failed.add(selected.url);
   Clip[] choices=categories.get(category).clips;
   for(int n=1;n<=choices.length;n++){int next=(clip+n)%choices.length;if(!failed.contains(choices[next].url)){clip=next;handler.post(loadSelection);return;}}
   clearCaption();
@@ -428,7 +482,7 @@ final class AerialPlayer {
   if(outgoingPlayer!=null){outgoingPlayer.clearVideoSurface();outgoingPlayer.release();outgoingPlayer=null;}
   if(outgoingVideo!=null){overlay.removeView(outgoingVideo);outgoingVideo=null;}
  }
- private void releasePlayer(){if(video!=null)video.animate().withEndAction(null).cancel();releaseOutgoing();cancelTimeout();generation++;if(cover!=null){cover.animate().setListener(null);cover.animate().cancel();}if(player!=null){player.clearVideoSurface();player.release();player=null;}}
+ private void releasePlayer(){if(video!=null)video.animate().withEndAction(null).cancel();releaseOutgoing();cancelTimeout();generation++;if(cover!=null){cover.animate().setListener(null);cover.animate().withEndAction(null).cancel();}if(player!=null){player.clearVideoSurface();player.release();player=null;}}
  boolean touch(MotionEvent e){
   if(!visible())return false;
   if(e.getActionMasked()==MotionEvent.ACTION_DOWN){downX=e.getX();downY=e.getY();}

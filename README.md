@@ -6,6 +6,10 @@
 
 Lien direct à ouvrir avec le navigateur de la TV ou Downloader. [Voir la préversion 0.5.15](https://github.com/pacormn/GlassTv/releases/tag/v0.5.15). Installer par-dessus la version précédente sans désinstaller.
 
+## Correctif vidéo 0.5.18
+
+Les six collections de villes (29 vidéos) et Océan Apple (21 vidéos) privilégient les variantes SDR 1080p HEVC du [catalogue tvOS utilisé par Aerial Views](https://github.com/theothernt/AerialViews/blob/master/app/src/main/res/raw/tvos27.json), avec repli sur la version H.264 correspondante. Le décodeur précédent est libéré pour les transitions concernées et la télécommande reste utilisable pendant un chargement lent. Les autres sources restent inchangées. Les vérifications du CDN et du catalogue ne remplacent pas un test de lecture sur la box physique.
+
 ## AirPlay audio — version 0.5.15
 
 Ouvrir **Centre de contrôle → AirPlay · Activer**. Connecter l’iPhone au même réseau Wi-Fi, puis sélectionner **GlassTV** dans les sorties audio d’Apple Music. Le code d’association apparaît sur la TV. Le titre et la pochette reçus alimentent le bouton supérieur et la carte de lecture du centre de contrôle. Les commandes depuis la TV dépendent du service DACP fourni par l’iPhone.

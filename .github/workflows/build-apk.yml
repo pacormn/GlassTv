@@ -54,6 +54,8 @@ jobs:
                   f.write("GLASSTV_KEYSTORE="+str(key)+"\nGLASSTV_STORE_PASSWORD="+cfg["password"]+"\nGLASSTV_KEY_ALIAS="+cfg["alias"]+"\n")
               with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write("stable=true\n")
           PY
+      - name: Check paired Apple city and ocean catalog
+        run: python3 .github/scripts/test-apple-sources.py
       - name: Compile APK and run Android lint
         run: |
           gradle :app:lintDebug :app:testDebugUnitTest --no-daemon --stacktrace
@@ -61,7 +63,7 @@ jobs:
       - name: Verify APK signature and Android compatibility
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.17.apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist/GlassTV-0.5.18.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose dist/*.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging dist/*.apk | tee dist/apk-info.txt
           grep -q "sdkVersion:'28'" dist/apk-info.txt
@@ -80,6 +82,16 @@ jobs:
           name: GlassTV-lint-report
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
+
+  apple-media-probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # CDN availability varies by network; it is not an APK correctness gate.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe Apple city and ocean video delivery
+        run: python3 .github/scripts/test-apple-sources.py --probe
 
   smoke:
     needs: build
@@ -109,7 +121,7 @@ jobs:
           script: |
             adb shell wm size 1920x1080
             adb shell wm density 320
-            adb install dist/GlassTV-0.5.17.apk
+            adb install dist/GlassTV-0.5.18.apk
             cat /tmp/glasstv-playback.mp4 | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p files; cat > files/playback-test.mp4"'
             printf '<map><string name="saver_video">file:///data/user/0/com.glasstv.launcher/files/playback-test.mp4</string></map>' | adb shell 'run-as com.glasstv.launcher sh -c "mkdir -p shared_prefs; cat > shared_prefs/appearance.xml"'
             adb shell am start -W -n com.glasstv.launcher/.MainActivity
@@ -214,8 +226,11 @@ jobs:
           path: dist
       - name: Publish installable preview APK
         run: |
-          if gh release view v0.5.17 >/dev/null 2>&1; then exit 0; fi
+          if gh release view v0.5.18 >/dev/null 2>&1; then exit 0; fi
           cat > notes.md <<'NOTES'
+          Économiseur : les 29 vidéos des villes et les 21 vidéos Océan Apple utilisent désormais les variantes SDR HEVC 1080p, avec repli automatique sur leurs sources H.264 d'origine.
+          Libère le décodeur précédent lors des transitions Apple villes/océan, conserve l'image pendant le chargement et permet de quitter un chargement en cours avec les flèches.
+          Les autres collections conservent leurs sources d'origine. Lecture sur Xiaomi à confirmer.
           Paire HomePod expérimentale : deux enceintes sélectionnées gauche/droite, horloge NTP et démarrage communs. Notifications d'état natives. La synchronisation réelle doit être testée sur deux appareils.
           Synchronisation optionnelle (activée par défaut) du volume Android vers le HomePod en arrière-plan ; les curseurs TV et HomePod gardent leurs réglages séparés.
           Actualiser le réseau : relance complète de la découverte AirPlay, avec résolution NSD séquentielle et réouverture des sockets mDNS en cas d'erreur.
@@ -225,6 +240,6 @@ jobs:
           Les applications interdisant la capture ne peuvent pas être diffusées. La synchronisation globale de la TV et la coupure du son HDMI ne sont pas garanties.
           Installer par-dessus GlassTV avec la même signature permanente. Réception AirPlay existante conservée.
           NOTES
-          gh release create v0.5.17 dist/GlassTV-0.5.17.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.17 — HomePod : volumes, découverte et paire" --notes-file notes.md --prerelease
+          gh release create v0.5.18 dist/GlassTV-0.5.18.apk dist/SHA256SUMS.txt --target "${{ github.sha }}" --title "GlassTV 0.5.18 — Correctif vidéos aériennes" --notes-file notes.md --prerelease
 
 
