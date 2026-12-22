@@ -49,6 +49,7 @@ public final class HomeReturnService extends AccessibilityService {
         return activity.contains("home")||activity.contains("launcher")||activity.equals("mainactivity");
     }
     @Override protected void onServiceConnected() { super.onServiceConnected();instance=this; }
+    @androidx.annotation.OptIn(markerClass = androidx.media3.common.util.UnstableApi.class)
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if(event==null||event.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||!optedIn(this)||paused(this))return;
         if(event.getPackageName()==null||event.getClassName()==null)return;
