@@ -188,21 +188,7 @@ jobs:
             adb shell input keyevent 19 23
             sleep 2
             adb shell dumpsys activity activities | grep -E 'mResumedActivity.*HomePodOutputActivity'
-            adb shell uiautomator dump /sdcard/volumes.xml
-            adb pull /sdcard/volumes.xml screenshots/volumes.xml
-            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes.xml").iter("node")); assert any("Actualiser le réseau" in n.get("text","") for n in nodes), nodes; assert any("Créer une paire de HomePods" in n.get("text","") for n in nodes), nodes'
-            adb shell input keyevent 20 23
-            sleep 1
-            adb shell input keyevent 20 20 20
-            sleep 1
-            adb shell uiautomator dump /sdcard/volumes-homepod.xml
-            adb pull /sdcard/volumes-homepod.xml screenshots/volumes-homepod.xml
-            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes-homepod.xml").iter("node")); assert any("Volume HomePod" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
-            adb shell input keyevent 20
-            sleep 1
-            adb shell uiautomator dump /sdcard/volumes-local.xml
-            adb pull /sdcard/volumes-local.xml screenshots/volumes-local.xml
-            python3 -c 'import xml.etree.ElementTree as E; nodes=list(E.parse("screenshots/volumes-local.xml").iter("node")); assert any("Volume TV / sortie locale" in (n.get("text","")+n.get("content-desc","")) for n in nodes), nodes'
+            python3 .github/scripts/test-homepod-controls.py
             adb exec-out screencap -p > screenshots/homepod-volumes.png
             adb shell input keyevent 4
             adb logcat -d -b crash > screenshots/crash.txt

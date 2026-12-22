@@ -49,21 +49,23 @@ class HomePodOutputActivity : Activity() {
     private lateinit var localLabel: TextView
     private lateinit var localMute: Button
     private var localDragging=false
+    // Do not emit accessibility/content-change events for unchanged values.
+    private fun TextView.updateText(value:String){if(text.toString()!=value)text=value}
     private val refresh=object:Runnable {
         override fun run(){
-            stateView.text=HomePodOutputService.status
-            scanButton.text="Choisir une enceinte ("+devices.size+")"
+            stateView.updateText(HomePodOutputService.status)
+            scanButton.updateText("Choisir une enceinte ("+devices.size+")")
             val elapsed=android.os.SystemClock.elapsedRealtime()-scanStarted
-            discoveryStatus.text=when {
+            discoveryStatus.updateText(when {
                 scanFailed->"Recherche indisponible · ajoute l\u0027IP de l\u0027enceinte"
                 devices.isNotEmpty()->"${devices.size} enceinte(s) détectée(s)"
                 elapsed<12000->"Recherche AirPlay en cours..."
                 else->"Aucune enceinte trouvée · actualise le réseau ou ajoute son IP"
-            }
+            })
             syncLocalVolume()
             val actual=prefs.getInt("volume",25).coerceIn(0,100)
             if(volume!=actual){volume=actual;homePodSlider.progress=actual;homePodLabel.text="Volume HomePod · "+actual+" %"}
-            if(::syncButton.isInitialized)syncButton.text=syncLabel()
+            if(::syncButton.isInitialized)syncButton.updateText(syncLabel())
             handler.postDelayed(this,500)
         }
     }
@@ -190,15 +192,18 @@ class HomePodOutputActivity : Activity() {
             val max=localAudio.getStreamMaxVolume(stream)
             val muted=localAudio.isStreamMute(stream)
             val pct=if(max>0)(100.0*current/max).toInt() else 0
-            localLabel.text=if(fixed)"Volume TV / sortie locale · fixe (télécommande TCL)" else
-                "Volume TV / sortie locale · "+if(muted)"Muet" else "$pct % ($current/$max)"
-            localSlider.isEnabled=!fixed;localSlider.isFocusable=!fixed
-            localMute.isEnabled=!fixed;localMute.isFocusable=!fixed
-            localMute.text=if(muted)"Rétablir le son TV" else "Couper le son TV"
+            localLabel.updateText(if(fixed)"Volume TV / sortie locale · fixe (télécommande TCL)" else
+                "Volume TV / sortie locale · "+if(muted)"Muet" else "$pct % ($current/$max)")
+            if(localSlider.isEnabled==fixed)localSlider.isEnabled=!fixed
+            if(localSlider.isFocusable==fixed)localSlider.isFocusable=!fixed
+            if(localMute.isEnabled==fixed)localMute.isEnabled=!fixed
+            if(localMute.isFocusable==fixed)localMute.isFocusable=!fixed
+            localMute.updateText(if(muted)"Rétablir le son TV" else "Couper le son TV")
             if(!localDragging&&localSlider.progress!=current)localSlider.progress=current
         }catch(e:RuntimeException){
-            localLabel.text="Volume TV / sortie locale · indisponible"
-            localSlider.isEnabled=false;localMute.isEnabled=false
+            localLabel.updateText("Volume TV / sortie locale · indisponible")
+            if(localSlider.isEnabled)localSlider.isEnabled=false
+            if(localMute.isEnabled)localMute.isEnabled=false
         }
     }
     private fun dp(v:Int)=(v*resources.displayMetrics.density).toInt()
